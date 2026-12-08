@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onStats: (cb) => ipcRenderer.on('stats-update', (_, stats) => cb(stats)),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.send('save-settings', settings),
-  testWebhook: (url) => ipcRenderer.invoke('test-webhook', url),
+  testWebhook: (url, pingId) => ipcRenderer.invoke('test-webhook', url, pingId),
   testReport: (url) => ipcRenderer.invoke('test-report', url),
   getLifetimeStats: () => ipcRenderer.invoke('get-lifetime-stats'),
   getOcrDefaults: () => ipcRenderer.invoke('get-ocr-defaults'),

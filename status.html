@@ -123,6 +123,8 @@
     <div class="stat"><div class="stat-val" id="stat-rounds">0</div><div class="stat-lbl">Rounds</div></div>
     <div class="stat"><div class="stat-val" id="stat-coins">0</div><div class="stat-lbl">Coins</div></div>
     <div class="stat"><div class="stat-val" id="stat-xp">0</div><div class="stat-lbl">XP</div></div>
+    <!-- Event items (candy, gingerbread...): only shown once a round dropped some -->
+    <div class="stat" id="stat-event-cell" style="display:none"><div class="stat-val" id="stat-event">0</div><div class="stat-lbl">Event</div></div>
   </div>
   <script>
     const indicator = document.querySelector('.status-indicator');
@@ -153,6 +155,9 @@
         document.getElementById('stat-rounds').textContent = s.rounds;
         document.getElementById('stat-coins').textContent = (s.coins != null) ? s.coins : 0;
         document.getElementById('stat-xp').textContent = (s.xp != null) ? s.xp : 0;
+        var ev = s.event || 0;
+        document.getElementById('stat-event-cell').style.display = ev > 0 ? '' : 'none';
+        document.getElementById('stat-event').textContent = ev;
       });
     } catch (error) {
       console.error('Failed to attach status listener:', error);

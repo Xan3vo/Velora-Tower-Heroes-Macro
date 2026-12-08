@@ -52,9 +52,19 @@ if (argsCount >= 2 && A_Args[2] != "")
 
 ; Loadout: Kart Kid (hotkey 1) + Slime King (hotkey 2) everywhere; Oddport
 ; (hotkey 3) is additionally required on every map EXCEPT Castle Town.
+; AI Placement maps (Metaverse Madness) add Buzzer (hotkey 4), which isn't a
+; summoner: it has to stand where its range covers the path, so those maps
+; place every hero on spots found on screen by ai\placer (see AiPlaceHeroes).
 ; Hero index in this array = its loadout hotkey.
-heroNames := ["Kart Kid", "Slime King", "Oddport"]
-heroCount := (selectedMap = "Castle Town") ? 2 : 3
+heroNames := ["Kart Kid", "Slime King", "Oddport", "Buzzer"]
+aiMap     := (selectedMap = "Metaverse Madness")
+heroCount := (selectedMap = "Castle Town") ? 2 : (aiMap ? 4 : 3)
+; Placer command for AI maps, written by main.js next to this script:
+; line 1 = exe (placer.exe, or python.exe in a dev run), line 2 = script ("" for
+; the exe), line 3 = maps folder. Read once below, after the resolution check.
+placerExe    := ""
+placerScript := ""
+placerMaps   := ""
 
 ; Arg 6 ("1"/"0"): close the leftover roblox.com browser tab after launch.
 closeBrowserTab := (argsCount >= 6 && A_Args[6] = "1")
@@ -114,6 +124,20 @@ supportedRes := (A_ScreenWidth = 2560 && A_ScreenHeight = 1440)
 if (!supportedRes) {
     MsgBox, 48, Resolution Error, Your resolution (%A_ScreenWidth%x%A_ScreenHeight%) is not supported.`n`nPlease set your resolution to one of:`n  - 2560x1440`n  - 1920x1080`n`nThen rerun the macro.
     ExitApp
+}
+
+; AI Placement maps can't run without the placer - say so up front instead of
+; launching Roblox and failing at the placement step.
+if (aiMap) {
+    placerCmdFile := A_ScriptDir . "\placer-cmd.txt"
+    FileReadLine, placerExe,    %placerCmdFile%, 1
+    FileReadLine, placerScript, %placerCmdFile%, 2
+    FileReadLine, placerMaps,   %placerCmdFile%, 3
+    placerExe := Trim(placerExe), placerScript := Trim(placerScript), placerMaps := Trim(placerMaps)
+    if (placerExe = "" || placerMaps = "" || (InStr(placerExe, "\") && !FileExist(placerExe))) {
+        MsgBox, 48, AI Placement, %selectedMap% needs AI Placement, but its helper wasn't found.`n`nReinstall Velora, then try again.
+        ExitApp
+    }
 }
 
 ; ============================================================
@@ -389,6 +413,48 @@ TestSlimeKingDetection() {
 }
 
 ; ============================================================
+;  LOBBY POPUPS ("Quest Complete")
+;  Finishing a quest shows a centred "Quest Complete" dialog when you get
+;  back to the lobby; it eats every click until Continue is pressed, so the
+;  map pick / Ready never happen. It can pop a few seconds after the lobby
+;  loads and several can chain, so the lobby steps call this before each
+;  click. Detection: the Continue button's green (~0x5BBA47) at 3 points
+;  that miss its white text, plus the dialog's dark panel (~0x1B1B1B) at 2
+;  points of the title bar. Measured from 2 real screenshots (2026-12-07).
+; ============================================================
+
+QuestPopupShown() {
+    global scaleFactor
+    for i, p in [[1114, 1011], [1446, 1011], [1280, 988]] {
+        PixelGetColor, c, % Round(p[1] * scaleFactor), % Round(p[2] * scaleFactor), RGB
+        if (!ColorClose(c, 0x5BBA47, 28))
+            return false
+    }
+    for i, p in [[934, 570], [1630, 570]] {
+        PixelGetColor, c, % Round(p[1] * scaleFactor), % Round(p[2] * scaleFactor), RGB
+        if (!ColorClose(c, 0x1B1B1B, 10))
+            return false
+    }
+    return true
+}
+
+; Press Continue on every quest popup that's up. Returns true if any was.
+DismissQuestPopups() {
+    global scaleFactor
+    found := false
+    Loop, 5 {
+        if (!QuestPopupShown())
+            return found
+        found := true
+        UpdateStatus("Quest complete popup - pressing Continue")
+        cx := Round(1280 * scaleFactor), cy := Round(1018 * scaleFactor)
+        HoverClick(cx, cy)
+        ClickGap(1500)
+    }
+    return found
+}
+
+; ============================================================
 ;  AUTO-SKIP CHECK
 ; ============================================================
 
@@ -399,13 +465,13 @@ CheckAutoSkip() {
     ; Open settings
     settingsX := Round(106  * scaleFactor)
     settingsY := Round(991  * scaleFactor)
-    MouseClick, Left, %settingsX%, %settingsY%
+    HoverClick(settingsX, settingsY)
     ClickGap(500)
 
     ; Open interference settings
     interfX := Round(1127 * scaleFactor)
     interfY := Round(479  * scaleFactor)
-    MouseClick, Left, %interfX%, %interfY%
+    HoverClick(interfX, interfY)
     ClickGap(500)
 
     ; Check auto-skip toggle color
@@ -418,7 +484,7 @@ CheckAutoSkip() {
         UpdateStatus("Auto-skip is enabled")
         closeX := Round(1866 * scaleFactor)
         closeY := Round(383  * scaleFactor)
-        MouseClick, Left, %closeX%, %closeY%
+        HoverClick(closeX, closeY)
         ClickGap(300)
         return true
     }
@@ -427,7 +493,7 @@ CheckAutoSkip() {
     UpdateStatus("Enabling auto-skip")
     toggleX := Round(728 * scaleFactor)
     toggleY := Round(795 * scaleFactor)
-    MouseClick, Left, %toggleX%, %toggleY%
+    HoverClick(toggleX, toggleY)
     ClickGap(300)
 
     ; Verify
@@ -475,6 +541,301 @@ PreparePlacementView() {
     SleepWithStop(200)
     Send, {RButton up}
     SleepWithStop(300)
+}
+
+; ============================================================
+;  AI PLACEMENT (Metaverse Madness)
+;  The map's rotation and perspective depend on where you spawn, so spots
+;  can't be fixed coordinates. ai\placer (OpenCV) matches the screen against
+;  reference shots of the map, maps the saved spots onto it, and snaps each
+;  one to the centre of its pad / red gate square. Spots come back in this
+;  order: heroes group (Kart Kid, Slime King, Oddport pads), then the buzzer
+;  group (the middle gate's 2 red squares, one Buzzer each).
+; ============================================================
+
+; Camera for AI maps: tilt all the way down, zoom fully out, then back in 2
+; ticks (fully out is too far for placements to register). The placer's
+; reference shots were taken from exactly this view.
+AiCameraView() {
+    UpdateStatus("Preparing placement (AI)")
+    ; Roblox must really have focus: without it the wheel zoom is ignored
+    ; (live 2026-12-07: the tilt drags worked, the 25 zoom-out ticks didn't,
+    ; and the placer couldn't find the map in the zoomed-in view).
+    Loop, 3 {
+        WinActivate, ahk_exe RobloxPlayerBeta.exe
+        WinWaitActive, ahk_exe RobloxPlayerBeta.exe, , 2
+        if (!ErrorLevel)
+            break
+    }
+    SleepWithStop(500)
+    cx := Round(A_ScreenWidth / 2), cy := Round(A_ScreenHeight / 2)
+    MouseMove, %cx%, %cy%, 0
+    SleepWithStop(200)
+    Loop, 25 {
+        CheckForStop()
+        Send, {WheelDown}
+        SleepWithStop(60)
+    }
+    SleepWithStop(300)
+    Loop, 3 {
+        CheckForStop()
+        MouseMove, %cx%, % cy - Round(A_ScreenHeight * 0.2), 0
+        SleepWithStop(120)
+        Send, {RButton down}
+        SleepWithStop(120)
+        MouseMove, %cx%, % cy + Round(A_ScreenHeight * 0.25), 20
+        SleepWithStop(150)
+        Send, {RButton up}
+        SleepWithStop(250)
+    }
+    MouseMove, %cx%, %cy%, 0
+    SleepWithStop(300)
+    Loop, 2 {
+        Send, {WheelUp}
+        SleepWithStop(120)
+    }
+    SleepWithStop(800)
+}
+
+; Run the placer on the current screen. Returns an array of [x, y] spots, or
+; "" if the map wasn't found (status says why). The last capture with the
+; spots drawn on is kept as ai-last.png next to the status file, for support.
+RunPlacer(groups) {
+    global placerExe, placerScript, placerMaps, selectedMap, statusFile
+    SplitPath, statusFile, , outDir
+    outFile := outDir . "\ai-placer-out.txt"
+    dbgFile := outDir . "\ai-last.png"
+    FileDelete, %outFile%
+    mapKey := StrReplace(Format("{:L}", selectedMap), " ", "-")
+    cmd := """" . placerExe . """"
+    if (placerScript != "")
+        cmd .= " """ . placerScript . """"
+    cmd .= " --map " . mapKey . " --group " . groups
+         . " --maps """ . placerMaps . """ --out """ . outFile . """ --debug """ . dbgFile . """"
+    RunWait, %cmd%, , Hide UseErrorLevel
+    if (ErrorLevel = "ERROR") {
+        UpdateStatus("AI Placement: couldn't start the placer")
+        return ""
+    }
+    FileRead, res, %outFile%
+    lines := StrSplit(Trim(res, " `t`r`n"), "`n", "`r")
+    head := StrSplit(lines[1], "|")
+    if (head[1] != "ok") {
+        UpdateStatus("AI Placement: " . (head[2] != "" ? head[2] : "no answer from the placer"))
+        return ""
+    }
+    spots := []
+    Loop, % lines.Length() - 1 {
+        xy := StrSplit(lines[A_Index + 1], ",")
+        if (xy.Length() >= 2)
+            spots.Push([xy[1] + 0, xy[2] + 0])
+    }
+    UpdateStatus("AI Placement: map found (" . head[3] . " matches)")
+    return spots
+}
+
+; Is a hero "in hand" (card selected, waiting for a click)? The selected
+; hotbar card sits higher than the rest; the placer measures that. Returns
+; 1 / 0, or -1 if it couldn't tell (no hotbar found, placer missing).
+; Needed because a successful placement drops the selection by itself, so a
+; blind "press the key again to deselect" RE-selects a hero that still has
+; units left (Buzzer x2): live 2026-12-07 the second Buzzer never placed.
+HeroInHand() {
+    global placerExe, placerScript, statusFile
+    SplitPath, statusFile, , outDir
+    outFile := outDir . "\ai-hand-out.txt"
+    FileDelete, %outFile%
+    cmd := """" . placerExe . """"
+    if (placerScript != "")
+        cmd .= " """ . placerScript . """"
+    cmd .= " --hand --out """ . outFile . """"
+    RunWait, %cmd%, , Hide UseErrorLevel
+    if (ErrorLevel = "ERROR")
+        return -1
+    FileRead, res, %outFile%
+    parts := StrSplit(Trim(res, " `t`r`n"), "|")
+    if (parts[1] != "hand" || (parts[2] != "0" && parts[2] != "1"))
+        return -1
+    return parts[2] + 0
+}
+
+; Drop whatever hero is in hand (key = the hero we think it is). Presses the
+; key only while the hotbar shows a card selected, so it can't re-select.
+; Returns false if the state can't be read.
+DropHeldHero(key) {
+    Loop, 2 {
+        h := HeroInHand()
+        if (h != 1)
+            return (h = 0)
+        Send, %key%
+        SleepWithStop(400)
+    }
+    return true
+}
+
+; Name of the hero in a Hero Data row title ("Buzzer x2" -> "Buzzer"), or "".
+HeroFromRowText(txt) {
+    if (InStr(txt, "Slime"))
+        return "Slime King"
+    if (InStr(txt, "Kart"))
+        return "Kart Kid"
+    if (InStr(txt, "Odd"))
+        return "Oddport"
+    if (InStr(txt, "Buzz"))
+        return "Buzzer"
+    return ""
+}
+
+; Place every hero of an AI map on its spot, then check the Hero Data menu.
+; Retries only what's missing. Leaves the menu OPEN on success.
+AiPlaceHeroes() {
+    global closeHeroX, closeHeroY, heroNames, scaleFactor
+    need := {"Kart Kid": 1, "Slime King": 1, "Oddport": 1, "Buzzer": 2}
+    keyOf := {"Kart Kid": 1, "Slime King": 2, "Oddport": 3, "Buzzer": 4}
+    spotOf := {"Kart Kid": [1], "Slime King": [2], "Oddport": [3], "Buzzer": [4, 5]}
+    have := {"Kart Kid": 0, "Slime King": 0, "Oddport": 0, "Buzzer": 0}
+    attempt := 0
+    lastKey := ""
+    Loop {
+        CheckForStop()
+        attempt += 1
+        if (attempt > 4)
+            return false
+
+        ; Spots 1-3 heroes, 4-5 buzzer squares, 6-10 the "pads" group
+        ; (pads 2 and 5 = spots 7 and 10 are free; spares for a summoner).
+        spots := ""
+        Loop, 3 {
+            CheckForStop()
+            UpdateStatus("AI Placement: finding the map (attempt " . attempt . ")")
+            spots := RunPlacer("heroes,buzzer,pads")
+            if (IsObject(spots) && spots.Length() >= 5)
+                break
+            ; not found: the camera prep may not have taken, redo it (it ends
+            ; in the same view however often it runs: zoom/tilt both clamp)
+            if (A_Index < 3)
+                AiCameraView()
+            SleepWithStop(1000)
+        }
+        if (!IsObject(spots) || spots.Length() < 5)
+            return false
+        ; a retry can start with a hero still in hand from the last attempt
+        if (lastKey != "")
+            DropHeldHero(lastKey)
+
+        for i, name in heroNames {
+            missing := need[name] - have[name]
+            if (missing <= 0)
+                continue
+            key := keyOf[name]
+            for j, si in spotOf[name] {
+                ; a hero that's half placed (Buzzer x1) gets both squares again:
+                ; we can't tell which one is taken, and the taken one just fails
+                x := spots[si][1], y := spots[si][2]
+                ; Summoners can go on any pad. A retry moves off the spot that
+                ; failed (live 2026-12-07: a summoned unit stood on Slime
+                ; King's pad): nudged on the same pad, then a spare pad.
+                if (attempt > 1 && name != "Buzzer") {
+                    alt := (name = "Slime King") ? 10 : 7
+                    if (attempt = 3 && spots.Length() >= alt)
+                        x := spots[alt][1], y := spots[alt][2]
+                    else {
+                        d := Round(30 * scaleFactor) * (attempt = 2 ? 1 : -1)
+                        x += d, y += Round(d / 2)
+                    }
+                }
+                UpdateStatus("Placing " . name . " at " . x . "," . y)
+                Send, %key%
+                SleepWithStop(400)
+                ; Retry of a summoner: the deck order isn't guaranteed to
+                ; match the loadout (live 2026-12-07 the user's deck had Slime
+                ; King in slot 1, Kart Kid in 2), so the hero's own key can
+                ; point at a card that's already used up and selects nothing.
+                ; Summoners go on any pad, so take whichever summoner card is
+                ; still available.
+                if (attempt > 1 && name != "Buzzer" && HeroInHand() = 0) {
+                    for k, other in [1, 2, 3] {
+                        if (other = key)
+                            continue
+                        Send, %other%
+                        SleepWithStop(400)
+                        if (HeroInHand() = 1) {
+                            key := other
+                            break
+                        }
+                    }
+                }
+                MouseMove, %x%, %y%, 5
+                SleepWithStop(300)
+                Click
+                SleepWithStop(800)
+                ; A placed hero is dropped from the hand by the game; a failed
+                ; click leaves it held and it would swallow the next clicks.
+                ; Deselect only if the hotbar says it's still held.
+                if (!DropHeldHero(key)) {
+                    ; Can't read the hotbar: old blind deselect, but never
+                    ; for a hero with units left (it would re-select it).
+                    if (need[name] = 1)
+                        Send, %key%
+                    SleepWithStop(300)
+                }
+                lastKey := key
+            }
+        }
+
+        Send, n
+        SleepWithStop(2000)
+        ; Count what's on the field from the Hero Data rows ("Buzzer x2").
+        have := {"Kart Kid": 0, "Slime King": 0, "Oddport": 0, "Buzzer": 0}
+        anyRead := false
+        Loop, 4 {
+            txt := OcrHeroRowTitle(A_Index - 1)
+            if (txt != "")
+                anyRead := true
+            name := HeroFromRowText(txt)
+            if (name = "")
+                continue
+            ; "x2" after the name is the count; if OCR dropped it, the row
+            ; existing is all we know, so count it as complete rather than
+            ; re-placing onto spots that are already taken
+            n := need[name]
+            if (RegExMatch(txt, "i)\bx\s*(\d+)", m))
+                n := m1 + 0
+            have[name] := n
+        }
+        if (!anyRead) {
+            ; No OCR on this PC: can't count, trust the placements.
+            UpdateStatus("AI Placement: placed (couldn't read the hero list to check)")
+            return true
+        }
+        short := ""
+        for i, name in heroNames {
+            if (have[name] < need[name])
+                short .= (short = "" ? "" : ", ") . name . " " . have[name] . "/" . need[name]
+        }
+        if (short = "") {
+            UpdateStatus("All heroes placed")
+            return true
+        }
+        UpdateStatus("AI Placement: missing " . short . ", retrying")
+        CloseHeroMenuChecked()
+    }
+}
+
+; Close Hero Data and make sure it's gone: placement clicks under an open menu
+; land on the menu (live 2026-12-07: retries kept the menu up). Aims at the X
+; glyph itself, then re-checks row 1 by OCR and clicks again if still there.
+CloseHeroMenuChecked() {
+    global scaleFactor
+    xx := Round(1898 * scaleFactor), xy := Round(320 * scaleFactor)
+    Loop, 3 {
+        CheckForStop()
+        HoverClick(xx, xy)
+        ClickGap(1000)
+        if (HeroFromRowText(OcrHeroRowTitle(0)) = "")
+            return
+        UpdateStatus("Hero menu still open, closing again")
+    }
 }
 
 ; ============================================================
@@ -608,6 +969,18 @@ SelectMapTile(mapName, special := false) {
 
     ScrollMapListTop()
     probe := ReadMapList()
+    ; The panel can be on the Invite tab instead ("No Players Found" /
+    ; "Public", live 2026-12-07: the Maps tab click didn't take and the pick
+    ; scanned the invite list for 45s). Click the Maps tab again.
+    Loop, 2 {
+        if (!RegExMatch(probe, "i)Players|Public|Invite"))
+            break
+        mx := Round(1119 * scaleFactor), my := Round(349 * scaleFactor)
+        HoverClick(mx, my)
+        ClickGap(1000)
+        ScrollMapListTop()
+        probe := ReadMapList()
+    }
     if (probe = "") {
         ; No OCR: fixed clicks for the maps visible at the top of the normal list.
         fallbackY := 0
@@ -618,12 +991,13 @@ SelectMapTile(mapName, special := false) {
         if (fallbackY = 0)
             return false
         cy := Round(fallbackY * scaleFactor)
-        MouseClick, left, %listX%, %cy%
+        HoverClick(listX, cy)
         ClickGap(800)
         return true
     }
 
-    deadline := A_TickCount + 45000 * slowMult
+    ; 75s: the bigger-scale re-reads cost a few seconds per pass
+    deadline := A_TickCount + 75000 * slowMult
     flip := special
     Loop {
         CheckForStop()
@@ -655,23 +1029,27 @@ ScanMapList(mapName, deadline, probe := "") {
     viewH := Round(755 * scaleFactor)
     inset := Round(35 * scaleFactor)   ; title centre -> tile body, still on the tile
     prev  := "-"
+    clicks := 0
     Loop, 30 {
         CheckForStop()
         view := (probe != "") ? probe : ReadMapList()
         probe := ""
         ; Each OCR line is "<y>|<text>", y relative to the top of the view.
-        Loop, Parse, view, `n, `r
-        {
-            bar := InStr(A_LoopField, "|")
-            if (!bar)
-                continue
-            ly := SubStr(A_LoopField, 1, bar - 1) + 0
-            if (!MapNameMatch(SubStr(A_LoopField, bar + 1), mapName))
-                continue
-            if (ly + inset > viewH - inset)
-                continue   ; title at the bottom edge: its tile is cut off, scroll first
+        ly := FindMapInView(view, mapName, viewH, inset)
+        ; Not seen: read the same view again bigger. Small 1080p titles get
+        ; garbled at the default 3x (tester 2026-12-07: Metaverse Madness
+        ; never clicked at 1080p); a fresh 4x/5x pass often reads them.
+        if (ly < 0 && view != "") {
+            Loop, 2 {
+                again := ReadMapList(3 + A_Index)
+                ly := FindMapInView(again, mapName, viewH, inset)
+                if (ly >= 0)
+                    break
+            }
+        }
+        if (ly >= 0) {
             cy := topY + ly + inset
-            MouseClick, left, %listX%, %cy%
+            HoverClick(listX, cy)
             ClickGap(1200)
             ; Verify via the left-panel header; one re-read first, the panel
             ; can still be mid-update. A clear mismatch = keep scanning.
@@ -681,6 +1059,11 @@ ScanMapList(mapName, deadline, probe := "") {
                 hdr := OcrSelectedMapHeader()
             }
             if (hdr = "" || MapNameMatch(hdr, mapName))
+                return true
+            ; Found and clicked the title twice and the header still reads
+            ; "wrong": at 1080p the header OCR garbles too, so trust the list.
+            clicks += 1
+            if (clicks >= 2)
                 return true
         }
         if (A_TickCount >= deadline)
@@ -696,12 +1079,38 @@ ScanMapList(mapName, deadline, probe := "") {
     return false
 }
 
+; y of mapName's title in an OCR'd list view ("<y>|<text>" lines), or -1.
+; A title whose tile runs off the bottom of the view is skipped (scroll
+; first) - but only if the click point itself would be off the list: the
+; old rule (a full inset of margin) also skipped the last visible tile,
+; which is exactly where Metaverse Madness sits in the special list.
+FindMapInView(view, mapName, viewH, inset) {
+    Loop, Parse, view, `n, `r
+    {
+        bar := InStr(A_LoopField, "|")
+        if (!bar)
+            continue
+        ly := SubStr(A_LoopField, 1, bar - 1) + 0
+        if (!MapNameMatch(SubStr(A_LoopField, bar + 1), mapName))
+            continue
+        if (ly + inset > viewH - Round(inset / 3))
+            continue
+        return ly
+    }
+    return -1
+}
+
 ; OCR the whole visible list; returns "<y>|<text>" lines ("" = OCR unavailable).
-ReadMapList() {
+; The raw capture is kept as maplist-last.png in %TEMP% for support.
+ReadMapList(scale := 3) {
     global scaleFactor
-    x := Round(875 * scaleFactor)
+    ; x starts at 810, not the list's 875: a tester's 1080p screenshot
+    ; (2026-12-07, Roblox 1011px tall) had the list ~65 baseline px further
+    ; left, so the box cut the first letters off every title and the 3x read
+    ; dropped "Metaverse Madness" entirely. The wider box reads it at 3x.
+    x := Round(810 * scaleFactor)
     y := Round(405 * scaleFactor)
-    w := Round(480 * scaleFactor)
+    w := Round(545 * scaleFactor)
     h := Round(755 * scaleFactor)
     psPath := A_ScriptDir . "\ocr.ps1"
     if (!FileExist(psPath))
@@ -709,14 +1118,15 @@ ReadMapList() {
     outFile := A_Temp . "\towerheroes-ocr-read.txt"
     FileDelete, %outFile%
     cmd := "powershell.exe -NoProfile -ExecutionPolicy Bypass -File """ . psPath . """"
-         . " -X " . x . " -Y " . y . " -W " . w . " -H " . h . " -Lines"
+         . " -X " . x . " -Y " . y . " -W " . w . " -H " . h . " -Lines -Scale " . scale
+         . " -SavePng """ . A_Temp . "\maplist-last.png"""
          . " -OutFile """ . outFile . """"
     RunWait, %cmd%, , Hide
     if (!FileExist(outFile))
         return ""
     FileRead, txt, %outFile%
     txt := Trim(txt, " `t`r`n")
-    FileAppend, % A_Now . " mapList: """ . StrReplace(StrReplace(txt, "`r"), "`n", " / ") . """`n", %A_Temp%\towerheroes-ocr-ahk.log
+    FileAppend, % A_Now . " mapList(x" . scale . "): """ . StrReplace(StrReplace(txt, "`r"), "`n", " / ") . """`n", %A_Temp%\towerheroes-ocr-ahk.log
     return txt
 }
 
@@ -740,12 +1150,60 @@ ScrollMapListTop() {
 
 ; The special-maps button at the top of the list (measured live
 ; at 1440p, 2026-07-18). Only valid with the list scrolled to the top.
+; Hover first and verify: a bare MouseClick here was dropped intermittently
+; (live 2026-12-07: twice the special list never opened, the pick scanned the
+; whole normal list and ran out its 45s). The button reads "Special Maps" in
+; the normal view and "Main Maps" in the special one, so a click that took
+; changes the label; retry up to 3x if it didn't.
 ClickSpecialMapsButton() {
     global scaleFactor
     sx := Round(1106 * scaleFactor)
     sy := Round(451  * scaleFactor)
-    MouseClick, left, %sx%, %sy%
-    ClickGap(1000)
+    before := MapListLabel(ReadMapList())
+    Loop, 3 {
+        CheckForStop()
+        HoverClick(sx, sy)
+        ClickGap(1000)
+        if (before = "")
+            return
+        after := MapListLabel(ReadMapList())
+        if (after != "" && after != before)
+            return
+    }
+}
+
+; "special" / "main" from the list's top button, "" if neither is visible.
+MapListLabel(view) {
+    if (RegExMatch(view, "i)main\s*maps"))
+        return "main"
+    if (RegExMatch(view, "i)special\s*maps"))
+        return "special"
+    return ""
+}
+
+; Move onto the target, let the hover register, then click. Roblox drops
+; bare MouseClicks (instant warp + click) intermittently - live 2026-12-07 a
+; run of them was ignored: Create Server, the special-maps button, Ready.
+; The point is randomised inside a small circle around the target (radius
+; r on the 2560 baseline, default 8px - small enough to stay on the
+; smallest button, the hero-menu X) and the cursor arrives in two moves, so
+; the game sees real mouse movement over the button before the click.
+HoverClick(x, y, r := 8) {
+    global scaleFactor
+    rad := r * scaleFactor
+    Random, ang, 0.0, 6.2831853
+    Random, u, 0.0, 1.0
+    d := rad * Sqrt(u)
+    tx := Round(x + d * Cos(ang)), ty := Round(y + d * Sin(ang))
+    Random, ox, -12, 12
+    Random, oy, -12, 12
+    MouseMove, % tx + ox, % ty + oy, 4
+    Random, w1, 60, 120
+    SleepWithStop(w1)
+    MouseMove, %tx%, %ty%, 3
+    Random, w2, 120, 220
+    SleepWithStop(w2)
+    Click
 }
 
 ; True if OCR text txt names mapName, tolerating the misreads Roblox's
@@ -824,7 +1282,7 @@ RandomPlaceClicks() {
         CheckForStop()
         Random, px, % Round(826 * scaleFactor), % Round(1728 * scaleFactor)
         Random, py, % Round(370 * scaleFactor), % Round(996  * scaleFactor)
-        MouseClick, left, %px%, %py%
+        HoverClick(px, py)
         SleepWithStop(150)
     }
     SleepWithStop(1000)
@@ -858,7 +1316,7 @@ PlaceHeroByCard(hotkey, label, cardCheckX, cardCheckY, closeHeroX, closeHeroY) {
         }
 
         UpdateStatus(label " not placed, retrying")
-        MouseClick, left, %closeHeroX%, %closeHeroY%
+        HoverClick(closeHeroX, closeHeroY)
         ClickGap(1000)
     }
 }
@@ -890,7 +1348,7 @@ PlaceSlimeKing(closeHeroX, closeHeroY) {
         }
 
         UpdateStatus("Slime King not placed, retrying")
-        MouseClick, left, %closeHeroX%, %closeHeroY%
+        HoverClick(closeHeroX, closeHeroY)
         ClickGap(1000)
     }
 }
@@ -1131,9 +1589,11 @@ Loop {
     if (!ErrorLevel) {
         UpdateStatus("Play button found at " elapsed "s")
         pendingDeeplinkJoin := false
+        afterRound := false
         Break
     }
-    if (elapsed >= 30 * slowMult) {
+    ; Back from a round the lobby teleport can take a while; 60s there.
+    if (elapsed >= (afterRound ? 60 : 30) * slowMult) {
         if (pendingDeeplinkJoin) {
             ; The deep link opened Roblox but never got into the game. One
             ; status line (not two) so main.js's poll can't miss the one the
@@ -1153,6 +1613,7 @@ Loop {
 ; mode lets it settle (6s) before the first menu click.
 SleepWithStop(slowMult > 1 ? 3000 : 500)
 UpdateStatus("Game loaded — checking auto-skip")
+DismissQuestPopups()
 CheckAutoSkip()
 SleepWithStop(3000)
 
@@ -1172,13 +1633,16 @@ x3 := Round(468 * scaleFactor) , y3 := Round(571  * scaleFactor)
 x4 := Round(427 * scaleFactor) , y4 := Round(541  * scaleFactor)
 x5 := Round(327 * scaleFactor) , y5 := Round(1131 * scaleFactor)
 
-MouseClick, left, %x1%, %y1%
+DismissQuestPopups()
+HoverClick(x1, y1)
 ClickGap(1000)
 CheckForStop()
-MouseClick, left, %x2%, %y2%
+DismissQuestPopups()
+HoverClick(x2, y2)
 ClickGap(1000)
 CheckForStop()
-MouseClick, left, %x3%, %y3%
+DismissQuestPopups()
+HoverClick(x3, y3)
 ClickGap(1000)
 CheckForStop()
 
@@ -1190,12 +1654,23 @@ if (selectedMap != "Castle Town") {
     UpdateStatus("Selecting map: " . selectedMap)
     mapsTabX := Round(1119 * scaleFactor)
     mapsTabY := Round(349  * scaleFactor)
-    MouseClick, left, %mapsTabX%, %mapsTabY%
+    DismissQuestPopups()
+    HoverClick(mapsTabX, mapsTabY)
     ClickGap(1000)
     CheckForStop()
-    ; Oddport Academy is a SPECIAL map: it lives in the list behind the
-    ; special-maps button, which SelectMapTile clicks after scrolling to the top.
-    if (!SelectMapTile(selectedMap, selectedMap = "Oddport Academy")) {
+    ; Oddport Academy and Metaverse Madness are SPECIAL maps: they live in the
+    ; list behind the special-maps button, which SelectMapTile clicks after
+    ; scrolling to the top.
+    mapSpecial := (selectedMap = "Oddport Academy" || selectedMap = "Metaverse Madness")
+    mapOk := SelectMapTile(selectedMap, mapSpecial)
+    ; A quest popup that landed mid-pick blocks the list: clear it and
+    ; redo the pick once (Maps tab again in case the popup reset the view).
+    if (!mapOk && DismissQuestPopups()) {
+        HoverClick(mapsTabX, mapsTabY)
+        ClickGap(1000)
+        mapOk := SelectMapTile(selectedMap, mapSpecial)
+    }
+    if (!mapOk) {
         UpdateStatus("Could not find map '" . selectedMap . "' — full restart")
         Goto FullRestart
     }
@@ -1204,10 +1679,12 @@ if (selectedMap != "Castle Town") {
     CheckForStop()
 }
 
-MouseClick, left, %x4%, %y4%
+DismissQuestPopups()
+HoverClick(x4, y4)
 ClickGap(1000)
 CheckForStop()
-MouseClick, left, %x5%, %y5%
+DismissQuestPopups()
+HoverClick(x5, y5)
 ClickGap(1000)
 SleepWithStop(10000)
 
@@ -1229,27 +1706,45 @@ Loop {
     CheckForStop()
     elapsed2 := Floor((A_TickCount - start2) / 1000)
     UpdateStatus("Waiting for ready button (" elapsed2 "s)")
+    DismissQuestPopups()
     PixelSearch, FoundX2, FoundY2, %readyX1%, %readyY1%, %readyX2%, %readyY2%, 0x66DF51, 50, Fast RGB
     if (!ErrorLevel) {
         UpdateStatus("Ready button found at " elapsed2 "s")
         SleepWithStop(2000)
-        MouseClick, left, %readyX%, %readyY%
+        ; Hover, then click: a bare MouseClick here was dropped (live
+        ; 2026-12-07: "Ready 0/1" never changed, the map never loaded and the
+        ; macro went on to place heroes in the waiting room). Re-click while
+        ; the button is still up.
+        HoverClick(readyX, readyY)
+        lastReadyClick := A_TickCount
 
         ; Wait for map to load
         startMap := A_TickCount
+        mapLoaded := false
         Loop {
             CheckForStop()
             PixelGetColor, mapPixel, %mapCheckX%, %mapCheckY%, RGB
             if ((mapPixel & 0xFFFFFF) = mapColor) {
                 UpdateStatus("Map loaded")
+                mapLoaded := true
                 Break
             }
             elapsedMap := Floor((A_TickCount - startMap) / 1000)
-            if (elapsedMap >= 30 * slowMult) {
-                UpdateStatus("Map load timeout")
+            if (elapsedMap >= 30 * slowMult)
                 Break
+            if (A_TickCount - lastReadyClick >= 4000) {
+                PixelSearch, rX, rY, %readyX1%, %readyY1%, %readyX2%, %readyY2%, 0x66DF51, 50, Fast RGB
+                if (!ErrorLevel) {
+                    UpdateStatus("Ready didn't register, clicking again")
+                    HoverClick(readyX, readyY)
+                    lastReadyClick := A_TickCount
+                }
             }
             SleepWithStop(1000)
+        }
+        if (!mapLoaded) {
+            UpdateStatus("Map load timeout, full restart")
+            Goto FullRestart
         }
         Break
     }
@@ -1286,7 +1781,10 @@ Loop {
         Break
     Sleep, 1000
 }
-PreparePlacementView()
+if (aiMap)
+    AiCameraView()
+else
+    PreparePlacementView()
 
 closeHeroX := Round(1889 * scaleFactor)
 closeHeroY := Round(320  * scaleFactor)
@@ -1314,12 +1812,22 @@ closeHeroY := Round(320  * scaleFactor)
 ; live; slot 3 is extrapolated from their ~94px baseline pitch.
 CARD_GREY := 0x575857                  ; grey shown on a filled/used card slot
 CARD_TOL  := 24                        ; per-channel color tolerance
-cardX := [Round(1872 * scaleFactor), Round(1870 * scaleFactor), Round(1870 * scaleFactor)]
-cardY := [Round(422  * scaleFactor), Round(516  * scaleFactor), Round(610  * scaleFactor)]
+cardX := [Round(1872 * scaleFactor), Round(1870 * scaleFactor), Round(1870 * scaleFactor), Round(1870 * scaleFactor)]
+cardY := [Round(422  * scaleFactor), Round(516  * scaleFactor), Round(610  * scaleFactor), Round(704  * scaleFactor)]
+
+; AI Placement maps: each hero goes on its own spot (AiPlaceHeroes). Leaves
+; the hero menu open on success, like the classic loop below.
+if (aiMap) {
+    if (!AiPlaceHeroes()) {
+        UpdateStatus("AI Placement failed, full restart")
+        Goto FullRestart
+    }
+}
 
 placeAttempts    := 0
 maxPlaceAttempts := 10
 
+if (!aiMap)
 Loop {
     CheckForStop()
     if (placeAttempts >= maxPlaceAttempts) {
@@ -1378,7 +1886,7 @@ Loop {
     UpdateStatus(placedCount . "/" . heroCount . " heroes placed, retrying all")
 
     ; Close the menu before retrying the placement sequence.
-    MouseClick, left, %closeHeroX%, %closeHeroY%
+    HoverClick(closeHeroX, closeHeroY)
     ClickGap(1000)
 }
 
@@ -1392,15 +1900,10 @@ Loop {
 ;  unreliable at 1080p (lands on grey past the title text), last resort.
 ; ============================================================
 
-slotHero := ["", "", ""]
+slotHero := ["", "", "", ""]
 Loop, %heroCount% {
     rowTxt := OcrHeroRowTitle(A_Index - 1)
-    if (InStr(rowTxt, "Slime"))
-        slotHero[A_Index] := "Slime King"
-    else if (InStr(rowTxt, "Kart"))
-        slotHero[A_Index] := "Kart Kid"
-    else if (InStr(rowTxt, "Odd"))
-        slotHero[A_Index] := "Oddport"
+    slotHero[A_Index] := HeroFromRowText(rowTxt)
 }
 if (heroCount = 2 && slotHero[1] = "" && slotHero[2] = "") {
     slimeCheckX := Round(1069 * scaleFactor)
@@ -1434,17 +1937,32 @@ UpdateStatus("Slots — " . slotMsg)
 ; ============================================================
 
 ; Upgrade-button coords + IsMaxed row offset per slot (rows sit 87 baseline
-; px apart; slot 3's coords are extrapolated from the measured slot-2 row).
-upX := [Round(1262 * scaleFactor), Round(1327 * scaleFactor), Round(1327 * scaleFactor)]
-upY := [Round(425  * scaleFactor), Round(512  * scaleFactor), Round(599  * scaleFactor)]
+; px apart; slots 3-4 are extrapolated from the measured slot-2 row).
+upX := [Round(1262 * scaleFactor), Round(1327 * scaleFactor), Round(1327 * scaleFactor), Round(1327 * scaleFactor)]
+upY := [Round(425  * scaleFactor), Round(512  * scaleFactor), Round(599  * scaleFactor), Round(686  * scaleFactor)]
 
+; Upgrade order = menu rows top to bottom, except Buzzer goes LAST: its
+; upgrades get pricey fast (10K, 12K, 16K...), so going first it burned its
+; whole cap waiting on mana (live 2026-12-07: capped at 16K with 44K mana by
+; the end). Last, it upgrades on mana banked during the summoners' turns.
+upOrder := []
+buzzSlot := 0
 Loop, %heroCount% {
-    s := A_Index
+    if (slotHero[A_Index] = "Buzzer")
+        buzzSlot := A_Index
+    else
+        upOrder.Push(A_Index)
+}
+if (buzzSlot)
+    upOrder.Push(buzzSlot)
+
+for upI, s in upOrder {
     upName  := slotHero[s]
     upLabel := (upName != "" ? upName : "Hero") . " (slot " . s . ")"
-    ; Failsafe move-on cap: 150s for every hero. IsMaxedSmart ends the loop
-    ; early on a MAX read, so this is just the ceiling if MAX is never seen.
-    upCap := 150
+    ; Failsafe move-on cap: 150s per hero (Buzzer 360s - it's last and the
+    ; only damage dealer). IsMaxedSmart ends the loop early on a MAX read,
+    ; so this is just the ceiling if MAX is never seen.
+    upCap := (upName = "Buzzer") ? 360 : 150
     UpgradeHeroUntilMaxed(upX[s], upY[s], Round(87 * (s - 1) * scaleFactor), 60, upCap, upLabel)
     if (robloxDead)
         Break
@@ -1458,13 +1976,17 @@ if (robloxDead)
 ;  PHASE 3 — WAIT FOR MAP COMPLETION
 ; ============================================================
 
-MouseClick, left, %closeHeroX%, %closeHeroY%
+HoverClick(closeHeroX, closeHeroY)
 ClickGap(500)
 UpdateStatus("Waiting for map completion")
 SleepWithStop(10000)
 
-mapCompleteX := Round(1641 * scaleFactor)
-mapCompleteY := Round(641  * scaleFactor)
+; The green difficulty label ("Easy") on the end dialog. Searched in a band,
+; not one pixel: the dialog widens with the map name, so the label moves -
+; on Metaverse Madness the old fixed point (1641,641) landed 1px left of
+; the "E" and the win was never seen (live 2026-12-07).
+mapCompleteX1 := Round(1600 * scaleFactor), mapCompleteX2 := Round(1700 * scaleFactor)
+mapCompleteY1 := Round(636  * scaleFactor), mapCompleteY2 := Round(646  * scaleFactor)
 returnX      := Round(1535 * scaleFactor)
 returnY      := Round(995  * scaleFactor)
 
@@ -1493,8 +2015,8 @@ Loop {
     }
     mapDead := 0
 
-    PixelGetColor, mapCompleteColor, %mapCompleteX%, %mapCompleteY%, RGB
-    if ((mapCompleteColor & 0xFFFFFF) = 0x7FCE34)
+    PixelSearch, mcX, mcY, %mapCompleteX1%, %mapCompleteY1%, %mapCompleteX2%, %mapCompleteY2%, 0x7FCE34, 0, Fast RGB
+    if (ErrorLevel = 0)
         consecutiveMatches += 1
     else
         consecutiveMatches := 0
@@ -1517,8 +2039,19 @@ WriteStats()
 ; The same hold covers the "Game Over" dialog on a lost round.
 SleepWithStop(5000)
 
-MouseClick, left, %returnX%, %returnY%
-SleepWithStop(5000)
+; Return to Lobby. Hover first and re-click while the end dialog's green
+; label is still up: a lone MouseClick sometimes didn't register (live
+; 2026-12-07, Metaverse Madness: play-button timeout -> full restart).
+Loop, 3 {
+    CheckForStop()
+    HoverClick(returnX, returnY)
+    SleepWithStop(3000)
+    PixelSearch, mcX, mcY, %mapCompleteX1%, %mapCompleteY1%, %mapCompleteX2%, %mapCompleteY2%, 0x7FCE34, 0, Fast RGB
+    if (ErrorLevel)
+        Break
+}
+SleepWithStop(2000)
+afterRound := true
 Goto RestartGame
 
 ; ============================================================

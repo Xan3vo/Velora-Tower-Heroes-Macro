@@ -1,6 +1,6 @@
 {
   "name": "tower-heroes-macro",
-  "version": "1.6.3",
+  "version": "2.0.0",
   "description": "Velora - auto-farmer for Roblox Tower Heroes",
   "author": "Xan3vo",
   "homepage": "https://towerheroesmacro.site",
@@ -8,7 +8,8 @@
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win",
-    "pack": "electron-builder --win --x64"
+    "pack": "electron-builder --win --x64",
+    "build:placer": "python ai/build_placer.py"
   },
   "build": {
     "appId": "com.towerheroes.macro",
@@ -27,7 +28,10 @@
       "!README.md",
       "!LICENSE",
       "!.gitignore",
-      "!*.log"
+      "!*.log",
+      "!placement-test/**",
+      "!ai/*.py",
+      "!ai/**/__pycache__/**"
     ],
     "asar": false,
     "win": {

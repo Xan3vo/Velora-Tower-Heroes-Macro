@@ -1,5 +1,18 @@
 [
   {
+    "version": "2.0.0",
+    "date": "2026-12-07",
+    "notes": [
+      "New map: Metaverse Madness (Easy). AI Placement finds the right spots on its own.",
+      "Quest Complete popups in the lobby are closed automatically.",
+      "Event items, like candy, are now counted in the overlay, in Discord messages and in lifetime stats.",
+      "Menu clicks are more reliable, and Roblox no longer misses them.",
+      "Map selection works better at 1080p.",
+      "Wins are detected more reliably, and returning to the lobby after a round no longer causes a restart.",
+      "Discord Test now pings you if you've entered your user ID, and the ID box only accepts numbers."
+    ]
+  },
+  {
     "version": "1.6.3",
     "date": "2026-11-15",
     "notes": [

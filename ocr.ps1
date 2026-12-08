@@ -5,6 +5,12 @@
 #   powershell -ExecutionPolicy Bypass -File ocr.ps1 -File C:\path\img.png [-Digits]
 #   ... -Lines   prints one "<centerY>|<text>" per line instead (y in capture
 #                pixels, top of the region = 0) so callers can click a match
+#   ... -Words   prints one "<x>|<y>|<w>|<h>|<text>" per WORD (capture pixels),
+#                so callers can tell which number sits next to which icon
+#   ... -Stamp "x,y,w,h;x,y,w,h"  draws a short word inside each box before OCR
+#                (main.js: the painted-out reward icons). Windows OCR drops bare
+#                integers on a line with no letters ("21 [coin] 18 [item]" read
+#                as nothing on a tight crop) - a word between them fixes it.
 #
 # Captures a screen rectangle (or reads an image file), runs Windows.Media.Ocr,
 # and prints the recognized text to stdout. With -Digits, prints only the digits
@@ -23,6 +29,8 @@ param(
     [int]$Pad = 8,
     [switch]$Digits,
     [switch]$Lines,     # one "<centerY>|<text>" per OCR line (y in capture pixels)
+    [switch]$Words,     # one "<x>|<y>|<w>|<h>|<text>" per OCR word (capture pixels)
+    [string]$Stamp = "",  # "x,y,w,h;..." boxes to write a word into before OCR
     [switch]$NoRetry    # internal: set on self-spawned retry passes
 )
 
@@ -74,6 +82,26 @@ try {
         try { $src.Save($SavePng, [System.Drawing.Imaging.ImageFormat]::Png) } catch {}
     }
 
+    if ($Stamp -ne "") {
+        # Draw on a copy: a Bitmap loaded from a file can be indexed/locked.
+        $copy = New-Object System.Drawing.Bitmap $src.Width, $src.Height
+        $gs = [System.Drawing.Graphics]::FromImage($copy)
+        $gs.DrawImage($src, 0, 0, $src.Width, $src.Height)
+        $gs.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
+        foreach ($box in ($Stamp -split ';')) {
+            $v = $box -split ',' | ForEach-Object { [int]$_ }
+            if ($v.Count -lt 4 -or $v[3] -lt 4) { continue }
+            # ~digit-sized, vertically centred in the box (the icon band)
+            $px = [Math]::Max(8, $v[3] * 0.45)
+            $font = New-Object System.Drawing.Font("Segoe UI", [single]$px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+            $gs.DrawString("ab", $font, [System.Drawing.Brushes]::White, [single]($v[0] + 4), [single]($v[1] + ($v[3] - $px * 1.35) / 2))
+            $font.Dispose()
+        }
+        $gs.Dispose()
+        $src.Dispose()
+        $src = $copy
+    }
+
     # Upscale (+ a padded margin) and OCR. Small on-screen numbers read far
     # more reliably enlarged, and a margin stops edge glyphs being clipped/lost.
     function Invoke-OcrPass([System.Drawing.Bitmap]$srcBmp, [int]$passScale) {
@@ -107,6 +135,16 @@ try {
         $softwareBitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 
         $result = Await ($engine.RecognizeAsync($softwareBitmap)) ([Windows.Media.Ocr.OcrResult])
+        if ($Words) {
+            $rows = foreach ($ln in $result.Lines) {
+                foreach ($wd in $ln.Words) {
+                    $r = $wd.BoundingRect
+                    "{0}|{1}|{2}|{3}|{4}" -f [int](($r.X - $Pad) / $passScale), [int](($r.Y - $Pad) / $passScale),
+                        [int]($r.Width / $passScale), [int]($r.Height / $passScale), $wd.Text
+                }
+            }
+            return ($rows -join "`n")
+        }
         if ($Lines) {
             # Map each line back to capture pixels: undo the pad, then the upscale.
             $rows = foreach ($ln in $result.Lines) {
@@ -131,7 +169,10 @@ try {
         $tmpPng = Join-Path $env:TEMP ("towerheroes-ocr-retry-" + $PID + ".png")
         $src.Save($tmpPng, [System.Drawing.Imaging.ImageFormat]::Png)
         foreach ($retryScale in ($Scale + 2), ($Scale + 3)) {
-            if ($Lines) {
+            if ($Words) {
+                $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -File $tmpPng -Scale $retryScale -NoRetry -Words
+                $out = ($out -join "`n").Trim()
+            } elseif ($Lines) {
                 $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -File $tmpPng -Scale $retryScale -NoRetry -Lines
                 $out = ($out -join "`n").Trim()
             } else {

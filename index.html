@@ -150,6 +150,70 @@
       white-space: nowrap;
     }
 
+    /* AI Placement maps: drifting pastel mesh gradient + "AI" badge */
+    .cb-row.ai-map {
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
+      justify-self: start;
+      padding: 4px 6px 4px 8px;
+      margin: -4px -6px -4px -8px;
+      border-radius: 8px;
+      background: #f1ecff;
+      box-shadow:
+        inset 0 0 0 1px rgba(255, 255, 255, 0.6),
+        0 2px 12px rgba(190, 170, 255, 0.28);
+    }
+    .cb-row.ai-map::before {
+      content: '';
+      position: absolute;
+      top: -60%;
+      bottom: -60%;
+      left: 0;
+      width: 200%;
+      z-index: -1;
+      /* The reference blobs (lavender, blue, mint, yellow, pink) as one tile
+         the width of the row, repeated twice and slid left by one tile on a
+         loop, so the colours flow across without a jump. Pink and lavender
+         are repeated just outside the tile so the seam blends. */
+      background:
+        radial-gradient(ellipse 30% 70% at 14% 62%, #dcb6ff 0%, rgba(220, 182, 255, 0) 100%),
+        radial-gradient(ellipse 30% 70% at 114% 62%, #dcb6ff 0%, rgba(220, 182, 255, 0) 100%),
+        radial-gradient(ellipse 30% 70% at 32% 36%, #96d4ff 0%, rgba(150, 212, 255, 0) 100%),
+        radial-gradient(ellipse 26% 70% at 50% 60%, #bff7d6 0%, rgba(191, 247, 214, 0) 100%),
+        radial-gradient(ellipse 30% 75% at 68% 64%, #fff09e 0%, rgba(255, 240, 158, 0) 100%),
+        radial-gradient(ellipse 30% 70% at 86% 36%, #ff9cc6 0%, rgba(255, 156, 198, 0) 100%),
+        radial-gradient(ellipse 30% 70% at -14% 36%, #ff9cc6 0%, rgba(255, 156, 198, 0) 100%),
+        #eef1ff;
+      background-size: 50% 100%;
+      background-repeat: repeat-x;
+      animation: ai-flow 5s linear infinite, ai-breathe 3.2s ease-in-out infinite alternate;
+    }
+    @keyframes ai-flow { to { translate: -50% 0; } }
+    @keyframes ai-breathe {
+      from { scale: 1 0.85; }
+      to   { scale: 1 1.2; }
+    }
+    .cb-row.ai-map .cb-label,
+    .cb-row.ai-map:hover .cb-label { color: #1d2133; font-weight: 600; }
+    .cb-row.ai-map .cb-box:not(.checked) {
+      background: rgba(255, 255, 255, 0.7);
+      border-color: rgba(29, 33, 51, 0.35);
+    }
+    .ai-tag {
+      margin-left: 2px;
+      padding: 0 7px 0 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-style: italic;
+      font-weight: 800;
+      line-height: 16px;
+      letter-spacing: 0.6px;
+      color: #fff;
+      background: rgba(22, 24, 38, 0.86);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+    }
+
     /* CHARACTERS */
     .chars-section {
       display: flex;
@@ -537,6 +601,37 @@
 
   .left-tools { display: flex; gap: 6px; -webkit-app-region: no-drag; }
 
+  /* Standing update notice in the bottom bar (between the icons and Stop). */
+  #update-note {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    margin: 0 auto 0 14px;
+    padding: 6px 12px;
+    max-width: 300px;
+    border: 1px solid #2c3a5c;
+    border-radius: 999px;
+    background: rgba(37, 99, 235, 0.10);
+    color: #c9d6f5;
+    font: 500 12px/1 inherit;
+    font-family: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  #update-note.show { display: inline-flex; }
+  #update-note:hover { background: rgba(37, 99, 235, 0.18); border-color: #3b5694; }
+  #update-note .un-dot {
+    width: 7px; height: 7px; flex: none;
+    border-radius: 50%;
+    background: #4f8cff;
+    box-shadow: 0 0 0 3px rgba(79, 140, 255, 0.18);
+  }
+  #update-note #update-note-text { overflow: hidden; text-overflow: ellipsis; }
+
   .panel {
     border: 1px solid #262d40;
     background: linear-gradient(160deg, #1a2130 0%, #151a26 100%);
@@ -729,26 +824,35 @@
   .flow-title { display: block; font-size: 12.5px; font-weight: 600; color: #e8eaf0; }
   .flow-desc { display: block; font-size: 11.5px; color: #8f96a8; line-height: 1.45; margin-top: 2px; }
 
-  /* FAQ / fixes */
-  .faq { display: flex; flex-direction: column; gap: 8px; }
-  .faq-item {
-    background: #1a2030;
-    border: 1px solid #242c40;
-    border-radius: 9px;
-    padding: 10px 12px;
-  }
-  .faq-q { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; font-weight: 600; color: #e8eaf0; line-height: 1.4; }
-  .faq-q .ico { flex: none; }
-  .faq-a { margin-top: 5px; font-size: 11.5px; color: #9aa1b3; line-height: 1.5; }
 
-  .guide-foot {
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid #232838;
-    font-size: 11.5px;
-    color: #8a90a0;
-    text-align: center;
+  .help-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 12px 14px;
+    background: rgba(88, 101, 242, 0.08);
+    border: 1px solid rgba(88, 101, 242, 0.35);
+    border-radius: 10px;
   }
+  .help-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .help-title { font-size: 12.5px; font-weight: 600; color: #e8eaf0; }
+  .help-sub { font-size: 11.5px; color: #9aa1b3; }
+  .help-btn {
+    flex: none;
+    background: #5865f2;
+    border: none;
+    color: #fff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 8px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: filter .15s;
+  }
+  .help-btn:hover { filter: brightness(1.1); }
+
 
   /* AUTO-UPDATE TOAST */
   #update-toast {
@@ -882,7 +986,7 @@
     </div>
     <div class="settings-tabs">
       <button class="settings-tab active" type="button" data-tab="general">General</button>
-      <button class="settings-tab" type="button" data-tab="discord">Discord</button>
+      <button class="settings-tab" type="button" data-tab="discord">Discord Webhook</button>
     </div>
 
     <div id="tab-general" class="settings-tabpane active">
@@ -899,9 +1003,10 @@
         </div>
         <div class="settings-desc" style="margin-top: 6px;">Messages get posted to this Discord channel while the macro runs. Leave empty to disable everything.</div>
         <div id="webhook-test-result" class="settings-desc" style="margin-top: 5px; min-height: 14px;"></div>
-        <input id="webhook-ping-id" class="webhook-input" type="text" spellcheck="false" autocomplete="off"
-               placeholder="Discord user ID to @ping (optional)" style="margin-top: 4px;" />
-        <div class="settings-desc" style="margin-top: 6px;">You get @pinged on critical alerts only (restart-loop guard, errors). To find your ID: Discord → Settings → Advanced → Developer Mode, then right-click your name → Copy User ID.</div>
+        <input id="webhook-ping-id" class="webhook-input" type="text" inputmode="numeric"
+               spellcheck="false" autocomplete="off"
+               placeholder="Discord user ID to ping (optional)" style="margin-top: 4px;" />
+        <div class="settings-desc" style="margin-top: 6px;">Just the number, no @. You get pinged on critical alerts only (restart-loop guard, errors). To find your ID: Discord → Settings → Advanced → Developer Mode, then right-click your name → Copy User ID.</div>
       </div>
 
       <div class="settings-row">
@@ -937,7 +1042,7 @@
   </div>
 </div>
 
-<!-- GUIDE MODAL (tabbed: Setup / Discord / Fixes / Updates) -->
+<!-- GUIDE MODAL (tabbed: Setup / Discord / Updates) -->
 <div id="guide-overlay" class="settings-overlay">
   <div class="settings-card guide-card">
     <div class="settings-header">
@@ -947,7 +1052,6 @@
     <div class="guide-tabs">
       <button class="guide-tab active" type="button" data-gtab="start">Setup</button>
       <button class="guide-tab" type="button" data-gtab="discord">Discord</button>
-      <button class="guide-tab" type="button" data-gtab="fixes">Fixes</button>
       <button class="guide-tab" type="button" data-gtab="updates">Updates</button>
     </div>
     <div class="guide-body">
@@ -996,6 +1100,14 @@
           <span class="chip guide-link" data-link="website" title="towerheroesmacro.site"><span class="cdot"></span>Website</span>
           <span class="chip guide-link" data-link="github" title="GitHub repository"><span class="cdot"></span>GitHub</span>
         </div>
+
+        <div class="help-card">
+          <div class="help-text">
+            <span class="help-title">Need help?</span>
+            <span class="help-sub">Ask in our Discord and we'll sort it out.</span>
+          </div>
+          <button class="help-btn guide-link" type="button" data-link="discord">Join Discord</button>
+        </div>
       </div>
 
       <div id="gtab-discord" class="guide-tabpane">
@@ -1008,7 +1120,7 @@
             <span class="sub">Channel settings (⚙) → Integrations → Webhooks → <b>New Webhook</b> → <b>Copy Webhook URL</b>.</span>
           </span></div>
           <div class="gstep"><span class="gstep-num">2</span><span class="gstep-text">
-            Paste it in Settings → <b>Discord</b> and hit <b>Test</b>.
+            Paste it in Settings → <b>Discord Webhook</b> and hit <b>Test</b>.
             <span class="sub">A test message appears in your channel right away.</span>
           </span></div>
           <div class="gstep"><span class="gstep-num">3</span><span class="gstep-text">
@@ -1026,36 +1138,6 @@
         <div id="changelog-list"></div>
       </div>
 
-      <div id="gtab-fixes" class="guide-tabpane">
-        <div class="faq">
-          <div class="faq-item">
-            <div class="faq-q"><span class="ico">🔍</span>Stuck on “Looking for play button”</div>
-            <div class="faq-a">Almost always display settings — scale must be <b>100%</b> and the resolution one of the three supported. Keep Roblox fullscreen on your <b>main</b> monitor with nothing covering it.</div>
-          </div>
-          <div class="faq-item">
-            <div class="faq-q"><span class="ico">🔁</span>It keeps restarting Roblox</div>
-            <div class="faq-a">A restart or two per session is normal recovery — if Roblox crashes, disconnects, or a step times out, Velora relaunches on its own. Constant restarts usually mean wrong resolution/scale, and after 5 in a row with no finished round the loop guard stops it automatically (toggle in Settings → General).</div>
-          </div>
-          <div class="faq-item">
-            <div class="faq-q"><span class="ico">🪙</span>Coins or XP look wrong</div>
-            <div class="faq-a">Rewards are read off the results screen with offline OCR and can occasionally misread a round — it self-corrects on the next one. If it's persistent, send us <b>ocr-debug.log</b> from <b>%APPDATA%\tower-heroes-macro</b>, or open a bug report.</div>
-          </div>
-          <div class="faq-item">
-            <div class="faq-q"><span class="ico">🌐</span>A roblox.com tab is left open</div>
-            <div class="faq-a">That's how Roblox launches. Turn on <b>Close leftover browser tab</b> in Settings → General and Velora closes it once the game is up.</div>
-          </div>
-          <div class="faq-item">
-            <div class="faq-q"><span class="ico">⌨️</span>Hotkeys do nothing</div>
-            <div class="faq-a">They're global, but another app may have grabbed F1/F3/F4 first. Close overlay tools (Xbox Game Bar, screen recorders) or use the in-app buttons.</div>
-          </div>
-          <div class="faq-item">
-            <div class="faq-q"><span class="ico">🛑</span>How do I stop it?</div>
-            <div class="faq-a">Press <b>F3</b> anywhere, or click Stop. With <b>Close Roblox on stop</b> on (Settings → General), Roblox exits too.</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="guide-foot">Every map in the list runs on <b>Easy</b>. Medium &amp; Hard are in the works.</div>
     </div>
   </div>
 </div>
@@ -1106,6 +1188,10 @@
       </svg>
     </button>
   </div>
+  <!-- Standing update notice: shown while an update is out, no dismiss. -->
+  <button id="update-note" type="button" title="Install the update">
+    <span class="un-dot"></span><span id="update-note-text">Update available</span>
+  </button>
   <div class="action-btns">
     <button class="action-btn" id="btn-stop">Stop (F3)</button>
     <button class="action-btn" id="btn-play">Play (F1)</button>
@@ -1163,8 +1249,12 @@
   var MAPS = [
     'Castle Town',     'Radiant Reef',
     'Oddport Academy', 'Corporate Chaos',
-    'Glowing Glacier'
+    'Glowing Glacier', 'Metaverse Madness'
   ];
+
+  // Maps that need AI Placement (heroes placed on specific pads). Shown with
+  // the rainbow gradient. Keep in sync with AI_MAPS in main.js.
+  var AI_MAPS = ['Metaverse Madness'];
 
   var MODES = ['Easy', 'Medium', 'Hard'];
 
@@ -1173,12 +1263,14 @@
   // every map except Castle Town.
   var EASY_LOADOUT   = ['./Images/Kart1.webp', './Images/Slimeking1.webp'];
   var EASY_LOADOUT_3 = EASY_LOADOUT.concat(['./Images/Oddport1.webp']);
+  var EASY_LOADOUT_AI = EASY_LOADOUT_3.concat(['./Images/Buzzer1.webp']);
   var CHARACTER_IMAGES = {
     'Castle Town':     { 'Easy': EASY_LOADOUT },
     'Radiant Reef':    { 'Easy': EASY_LOADOUT_3 },
     'Oddport Academy': { 'Easy': EASY_LOADOUT_3 },
     'Corporate Chaos': { 'Easy': EASY_LOADOUT_3 },
-    'Glowing Glacier': { 'Easy': EASY_LOADOUT_3 }
+    'Glowing Glacier': { 'Easy': EASY_LOADOUT_3 },
+    'Metaverse Madness': { 'Easy': EASY_LOADOUT_AI }
   };
 
   function getCharacterImages() {
@@ -1199,6 +1291,14 @@
 
   function renderMaps() {
     var grid = document.getElementById('map-grid');
+    // Already built: just move the tick. Rebuilding the rows would restart
+    // the AI map's gradient animation on every click.
+    if (grid.children.length === MAPS.length) {
+      for (var j = 0; j < MAPS.length; j++) {
+        grid.children[j].querySelector('.cb-box').classList.toggle('checked', state.map === MAPS[j]);
+      }
+      return;
+    }
     grid.innerHTML = '';
     for (var i = 0; i < MAPS.length; i++) {
       var map = MAPS[i];
@@ -1216,9 +1316,16 @@
       label.className = 'cb-label';
       label.textContent = map;
 
-
       row.appendChild(box);
       row.appendChild(label);
+
+      if (AI_MAPS.indexOf(map) !== -1) {
+        row.className += ' ai-map';
+        var tag = document.createElement('span');
+        tag.className = 'ai-tag';
+        tag.textContent = 'AI';
+        row.appendChild(tag);
+      }
 
       (function(m) {
         row.addEventListener('click', function() {
@@ -1272,6 +1379,7 @@
     'Kart1': 'Kart Kid',
     'Slimeking1': 'Slime King',
     'Oddport1': 'Oddport',
+    'Buzzer1': 'Buzzer',
     'Hayes1': 'Hayes'
   };
 
@@ -1336,11 +1444,16 @@
   }
 
   // Maps wired to the shared engine script (Easy only for now). Keep in
-  // sync with SUPPORTED_MAPS in main.js and the map table in the .ahk.
-  var SUPPORTED_MAPS = ['Castle Town', 'Radiant Reef', 'Oddport Academy', 'Corporate Chaos', 'Glowing Glacier'];
+  // sync with the map branches in the .ahk (and AI_MAPS in main.js).
+  var SUPPORTED_MAPS = ['Castle Town', 'Radiant Reef', 'Oddport Academy', 'Corporate Chaos', 'Glowing Glacier', 'Metaverse Madness'];
 
   function isComboSupported() {
     return SUPPORTED_MAPS.indexOf(state.map) !== -1 && state.mode === 'Easy';
+  }
+
+  function blockedMessage() {
+    if (SUPPORTED_MAPS.indexOf(state.map) === -1) return '⛔ ' + state.map + ' is not supported yet';
+    return '⛔ ' + state.mode + ' mode is not supported';
   }
 
   // Show "not supported" as soon as an unsupported mode is picked, and dim
@@ -1352,7 +1465,7 @@
     btn.style.opacity = blocked ? '0.4' : '';
     btn.title = blocked ? 'Not supported' : '';
     if (blocked) {
-      setStatusMessage('⛔ ' + state.mode + ' mode is not supported', 'warning');
+      setStatusMessage(blockedMessage(), 'warning');
     } else if (state.status !== 'playing') {
       setStatusMessage('', 'info');
     }
@@ -1360,7 +1473,7 @@
 
   function runMacroAction(action) {
     if (action === 'start' && !isComboSupported()) {
-      setStatusMessage('⛔ ' + state.mode + ' mode is not supported', 'warning');
+      setStatusMessage(blockedMessage(), 'warning');
       state.status = 'stopped';
       renderStatus();
       return;
@@ -1566,7 +1679,9 @@
       var h = Math.floor(t.timeSec / 3600);
       var m = Math.floor((t.timeSec % 3600) / 60);
       el.textContent = t.sessions
-        ? ('Lifetime: ' + t.rounds + ' rounds · ' + t.coins + ' coins · ' + t.xp + ' XP · ' + h + 'h ' + m + 'm across ' + t.sessions + ' sessions')
+        ? ('Lifetime: ' + t.rounds + ' rounds · ' + t.coins + ' coins · ' + t.xp + ' XP · '
+           + (t.eventItems ? t.eventItems + ' event items · ' : '')
+           + h + 'h ' + m + 'm across ' + t.sessions + ' sessions')
         : 'Lifetime stats will appear here after your first run.';
     }).catch(function() {});
   }
@@ -1634,18 +1749,21 @@
       tab.addEventListener('click', function() { selectSettingsTab(tab.dataset.tab); });
     });
 
-    // "Test" button — posts a sample message to the URL currently in the box.
+    // "Test" button — posts a sample message to the URL currently in the box,
+    // and pings the user ID in the ping box if one is filled in.
     var whTestBtn = document.getElementById('webhook-test-btn');
     var whTestResult = document.getElementById('webhook-test-result');
     if (whTestBtn) whTestBtn.addEventListener('click', function() {
       var url = document.getElementById('webhook-url').value.trim();
+      var pingEl = document.getElementById('webhook-ping-id');
+      var pingId = pingEl ? pingEl.value.replace(/\D/g, '') : '';
       if (!whTestResult) return;
       if (!url) { whTestResult.textContent = 'Enter a webhook URL first.'; return; }
       if (!window.electronAPI || !window.electronAPI.testWebhook) return;
       whTestResult.textContent = 'Sending test message…';
-      window.electronAPI.testWebhook(url).then(function(r) {
+      window.electronAPI.testWebhook(url, pingId).then(function(r) {
         whTestResult.textContent = (r && r.ok)
-          ? '✓ Sent — check your Discord channel.'
+          ? (pingId ? '✓ Sent with a ping — check your Discord channel.' : '✓ Sent — check your Discord channel.')
           : '✗ Failed: ' + ((r && (r.error || ('Discord returned HTTP ' + r.status))) || 'unknown error');
       }).catch(function() { whTestResult.textContent = '✗ Failed: IPC error'; });
     });
@@ -1698,8 +1816,18 @@
       }).catch(function() { rpResult.textContent = '✗ Failed: IPC error'; });
     });
 
-    // Ping user ID — digits only, saved on change.
+    // Ping user ID — digits only (anything else, like @ or <@…>, is dropped
+    // as it's typed or pasted; the ping adds the mention itself), saved on change.
     var pingInput = document.getElementById('webhook-ping-id');
+    if (pingInput) pingInput.addEventListener('input', function() {
+      var clean = pingInput.value.replace(/\D/g, '');
+      if (clean !== pingInput.value) {
+        var pos = pingInput.selectionStart - (pingInput.value.slice(0, pingInput.selectionStart).length -
+                  pingInput.value.slice(0, pingInput.selectionStart).replace(/\D/g, '').length);
+        pingInput.value = clean;
+        pingInput.setSelectionRange(pos, pos);
+      }
+    });
     if (pingInput) pingInput.addEventListener('change', function() {
       settingsState.discordPingUserId = pingInput.value.replace(/\D/g, '');
       pingInput.value = settingsState.discordPingUserId;
@@ -1724,7 +1852,9 @@
         renderSettings();
         renderWebhookSettings();
         if (whInput) whInput.value = settingsState.discordWebhookUrl || '';
-        if (pingInput) pingInput.value = settingsState.discordPingUserId || '';
+        // digits only, even if an older version saved "@123…" (main.js cleans it too)
+        settingsState.discordPingUserId = String(settingsState.discordPingUserId || '').replace(/\D/g, '');
+        if (pingInput) pingInput.value = settingsState.discordPingUserId;
         if (riSelect) riSelect.value = String(settingsState.reportInterval);
       }).catch(function() { renderSettings(); renderWebhookSettings(); });
     } else {
@@ -1916,8 +2046,30 @@
 
   function fmtMB(bytes) { return (bytes / (1024 * 1024)).toFixed(1); }
 
+  // Standing notice in the bottom bar. Unlike the toast it has no dismiss:
+  // once an update is out it stays until the app restarts into it.
+  var updateNote = document.getElementById('update-note');
+  var updateNoteText = document.getElementById('update-note-text');
+  function setUpdateNote(text) {
+    if (!updateNote) return;
+    updateNoteText.textContent = text;
+    updateNote.title = text;
+    updateNote.classList.add('show');
+  }
+
   function handleUpdateEvent(evt) {
     if (!evt || !evt.type) return;
+    // Keep the bottom-bar notice in step with every event, whatever the
+    // toast or takeover screen does with it.
+    if (evt.type === 'available') {
+      setUpdateNote('Update available · v' + (evt.version || pendingVersion));
+    } else if (evt.type === 'progress') {
+      setUpdateNote('Downloading update · ' + Math.round(Math.max(0, Math.min(100, evt.percent || 0))) + '%');
+    } else if (evt.type === 'downloaded') {
+      setUpdateNote('Update ready · v' + (evt.version || pendingVersion) + ' installs on restart');
+    } else if (evt.type === 'error' && pendingVersion) {
+      setUpdateNote('Update available · v' + pendingVersion);
+    }
     if (evt.type === 'available') {
       updatePhase = 'available';
       pendingVersion = evt.version || pendingVersion;
@@ -2026,6 +2178,13 @@
   });
   updateUI.later.addEventListener('click', function () {
     updateUI.toast.classList.remove('show');
+  });
+  // The notice starts the same flow as the toast's main button. After a failed
+  // download the phase is back to idle, so offer it again as "available".
+  if (updateNote) updateNote.addEventListener('click', function () {
+    if (updatePhase === 'downloading' || usActive) return;
+    if (updatePhase === 'idle' && pendingVersion) updatePhase = 'available';
+    updateUI.primary.click();
   });
   usUI.close.addEventListener('click', usDismiss);
   // The overlay sits over the frameless window's own titlebar buttons, so

@@ -1,0 +1,172 @@
+{
+  "name": "Metaverse Madness",
+  "groups": {
+    "heroes": {
+      "snap": "pad",
+      "note": "Kart Kid, Slime King, Oddport (loadout 1-3, summoners): the 3 big pads"
+    },
+    "buzzer": {
+      "snap": "red",
+      "note": "the 2 red squares of the middle gate; Buzzer's range covers the path there"
+    },
+    "pads": {
+      "snap": "pad",
+      "note": "5 pads along the ship end of the path, in placement order"
+    }
+  },
+  "refs": [
+    {
+      "image": "mm-close-2.png",
+      "spots": {
+        "pads": [
+          [
+            922,
+            359
+          ],
+          [
+            849,
+            456
+          ],
+          [
+            1074,
+            617
+          ],
+          [
+            823,
+            651
+          ],
+          [
+            911,
+            649
+          ]
+        ],
+        "buzzer": [
+          [
+            936,
+            475
+          ],
+          [
+            943,
+            527
+          ]
+        ],
+        "heroes": [
+          [
+            922,
+            359
+          ],
+          [
+            1074,
+            617
+          ],
+          [
+            823,
+            651
+          ]
+        ]
+      }
+    },
+    {
+      "image": "mm-close-1.png",
+      "spots": {
+        "pads": [
+          [
+            1080,
+            385
+          ],
+          [
+            967,
+            314
+          ],
+          [
+            812,
+            527
+          ],
+          [
+            789,
+            313
+          ],
+          [
+            794,
+            393
+          ]
+        ],
+        "buzzer": [
+          [
+            973,
+            410
+          ],
+          [
+            920,
+            419
+          ]
+        ],
+        "heroes": [
+          [
+            1080,
+            385
+          ],
+          [
+            812,
+            527
+          ],
+          [
+            789,
+            313
+          ]
+        ]
+      }
+    },
+    {
+      "image": "mm-far-1.png",
+      "spots": {
+        "pads": [
+          [
+            947,
+            446
+          ],
+          [
+            910,
+            516
+          ],
+          [
+            1065,
+            603
+          ],
+          [
+            905,
+            637
+          ],
+          [
+            959,
+            633
+          ]
+        ],
+        "buzzer": [
+          [
+            966,
+            521
+          ],
+          [
+            974,
+            554
+          ]
+        ],
+        "heroes": [
+          [
+            947,
+            446
+          ],
+          [
+            1065,
+            603
+          ],
+          [
+            905,
+            637
+          ]
+        ]
+      }
+    }
+  ]
+}

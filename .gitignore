@@ -16,3 +16,9 @@ CLAUDE.md
 # OS junk
 Thumbs.db
 desktop.ini
+
+# AI placer: frozen build (python ai/build_placer.py) + dev test output
+ai/placer/
+__pycache__/
+placement-test/debug.png
+placement-test/match-out.txt

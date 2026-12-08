@@ -371,6 +371,10 @@ function loadSettings() {
     if (!Object.prototype.hasOwnProperty.call(parsed, 'reportInterval')) {
       merged.reportInterval = 0;
     }
+    // Older versions let the ping ID field take anything, so a saved value can
+    // be "@123…" or "<@123…>". Keep digits only, so the field shows the clean
+    // ID and every save writes it back clean.
+    merged.discordPingUserId = String(merged.discordPingUserId || '').replace(/\D/g, '');
     return merged;
   } catch (err) {
     return JSON.parse(JSON.stringify(SETTINGS_DEFAULTS));
@@ -398,7 +402,7 @@ ipcMain.on('save-settings', (e, partial) => { saveSettings(partial); });
 // ---- Lifetime stats (persisted to userData/lifetime-stats.json) ------------
 // Cumulative across all sessions; a session's totals are added when the macro
 // process closes. Display-only, so read/write failures are swallowed.
-const LIFETIME_DEFAULTS = { rounds: 0, coins: 0, xp: 0, timeSec: 0, sessions: 0 };
+const LIFETIME_DEFAULTS = { rounds: 0, coins: 0, xp: 0, eventItems: 0, timeSec: 0, sessions: 0 };
 
 function lifetimeStatsPath() {
   return path.join(app.getPath('userData'), 'lifetime-stats.json');
@@ -418,6 +422,7 @@ function addLifetimeStats(delta) {
   t.rounds += delta.rounds || 0;
   t.coins += delta.coins || 0;
   t.xp = Math.round((t.xp + (delta.xp || 0)) * 10) / 10;
+  t.eventItems += delta.eventItems || 0;
   t.timeSec += delta.timeSec || 0;
   t.sessions += 1;
   try {
@@ -514,13 +519,13 @@ function ocrRegion(region, scale, savePng) {
 }
 
 // OCR an image file (same engine/preprocessing as ocrRegion, no capture).
-function ocrFile(file) {
+function ocrFile(file, extraArgs = []) {
   return new Promise((resolve) => {
     let out = '';
     try {
       const p = spawn('powershell.exe', [
         '-NoProfile', '-ExecutionPolicy', 'Bypass',
-        '-File', path.join(__dirname, 'ocr.ps1'), '-File', file,
+        '-File', path.join(__dirname, 'ocr.ps1'), '-File', file, ...extraArgs,
       ], { windowsHide: true });
       p.stdout.on('data', (d) => { out += d.toString(); });
       p.on('error', () => resolve(''));
@@ -539,26 +544,95 @@ function ocrFile(file) {
 // white rim, and OCR the cleaned strip. Layout-independent: works wherever the
 // icon lands, with or without the event candy. Verified on the real 1080p
 // Game Over capture: raw "380 5.4 EXP" -> cleaned "38 5.4 EXP".
+//
+// Event items (2026-12-07): the row is "coins [coin] N [event icon] XP EXP"
+// during events (candy, then gingerbread) and the event icon merges the same
+// way ("180" for 18). So EVERY icon is found and painted out, not just the
+// coin: an icon pixel is warm, bright and saturated (gold coin, brown
+// gingerbread, ...) while digits are white, the EXP label blue and the map
+// behind the dialog too dim. The coin is the icon run that's mostly gold;
+// any other run is the event item. Numbers are then assigned by POSITION
+// from OCR word boxes (ocr.ps1 -Words), because the cleaned strip's text order
+// isn't stable ("18 21 ... 13.9" for 21 coins / 18 items, live 1440p):
+// coins = the number just left of the coin, event = just left of the event
+// icon, XP = the first number right of the last icon.
+// Returns { text, coins, event, xp } (nulls where it couldn't tell).
+function isIconPixel(r, g, b) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx < 140 || (mx - mn) / mx <= 0.35) return false;
+  const d = mx - mn;
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60; if (h < 0) h += 360;
+  return h < 70 || h > 330;
+}
+const isGoldPixel = (r, g, b) => r > 200 && g > 140 && g < 215 && b < 90;
+
+function findRewardIcons(buf, W, H) {
+  const hits = new Array(W).fill(0), gold = new Array(W).fill(0);
+  const top = new Array(W).fill(H), bot = new Array(W).fill(-1);
+  for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      const i = (y * W + x) * 4;
+      const b = buf[i], g = buf[i + 1], r = buf[i + 2];
+      if (isIconPixel(r, g, b)) {
+        hits[x]++;
+        if (isGoldPixel(r, g, b)) gold[x]++;
+        if (y < top[x]) top[x] = y;
+        if (y > bot[x]) bot[x] = y;
+      }
+    }
+  }
+  const on = hits.map((n) => n >= 3);
+  const runs = [];
+  for (let x = 0; x < W; x++) {
+    if (!on[x]) continue;
+    const a = x;
+    while (x < W && (on[x] || on.slice(x, x + 6).some(Boolean))) x++;
+    const z = x - 1;
+    if (z - a + 1 < 8) continue;
+    let n = 0, gn = 0, t = H, bt = -1;
+    for (let c = a; c <= z; c++) { n += hits[c]; gn += gold[c]; t = Math.min(t, top[c]); bt = Math.max(bt, bot[c]); }
+    runs.push({ a, z, top: t, bot: bt, coin: gn >= n * 0.4 });
+  }
+  return runs;
+}
+
+function assignRewardNumbers(words, runs) {
+  const out = { coins: null, event: null, xp: null };
+  if (!runs.length) return out;
+  const bandTop = Math.min(...runs.map((r) => r.top));
+  const bandBot = Math.max(...runs.map((r) => r.bot));
+  const slack = (bandBot - bandTop) * 0.4;
+  const nums = words
+    .map((w) => ({ ...w, t: w.text.replace(/[^\d.,]/g, '') }))
+    .filter((w) => /^\d+(?:[.,]\d+)?$/.test(w.t))
+    .filter((w) => { const cy = w.y + w.h / 2; return cy >= bandTop - slack && cy <= bandBot + slack; });
+  const leftOf = (run, after) => {
+    const c = nums.filter((w) => w.x + w.w <= run.a + 12 && w.x >= after - 12);
+    return c.length ? c.reduce((p, q) => (q.x + q.w > p.x + p.w ? q : p)) : null;
+  };
+  const int = (w) => (w ? parseInt(w.t.replace(/[.,]/g, ''), 10) : null);
+  const coinRun = runs.find((r) => r.coin);
+  const eventRun = runs.find((r) => !r.coin && (!coinRun || r.a > coinRun.z));
+  if (coinRun) out.coins = int(leftOf(coinRun, 0));
+  if (eventRun) out.event = int(leftOf(eventRun, coinRun ? coinRun.z : 0));
+  const last = runs[runs.length - 1];
+  const right = nums.filter((w) => w.x >= last.z - 12).sort((p, q) => p.x - q.x);
+  if (right.length) out.xp = parseFloat(right[0].t.replace(',', '.'));
+  for (const k of Object.keys(out)) if (!Number.isFinite(out[k])) out[k] = null;
+  return out;
+}
+
 async function readRewardStrip(pngPath) {
+  const empty = { text: '', icons: 0, hasEvent: false, coins: null, event: null, xp: null };
   try {
     const { nativeImage } = require('electron');
     const img = nativeImage.createFromPath(pngPath);
-    if (img.isEmpty()) return '';
+    if (img.isEmpty()) return empty;
     const { width: W, height: H } = img.getSize();
     const buf = img.toBitmap();  // BGRA
-    const goldCols = [];
-    for (let x = 0; x < W; x++) {
-      let hits = 0;
-      for (let y = 0; y < H; y++) {
-        const i = (y * W + x) * 4;
-        const b = buf[i], g = buf[i + 1], r = buf[i + 2];
-        if (r > 200 && g > 140 && g < 215 && b < 90) hits++;
-      }
-      if (hits >= 2) goldCols.push(x);
-    }
-    if (goldCols.length) {
-      const a = goldCols[0];
-      const z = goldCols[goldCols.length - 1];
+    const runs = findRewardIcons(buf, W, H);
+    for (const { a, z } of runs) {
       const pad = Math.max(3, Math.round((z - a) * 0.15));
       for (let x = Math.max(0, a - pad); x <= Math.min(W - 1, z + pad); x++) {
         for (let y = 0; y < H; y++) {
@@ -569,9 +643,41 @@ async function readRewardStrip(pngPath) {
     }
     const cleanPath = pngPath.replace(/\.png$/i, '-clean.png');
     fs.writeFileSync(cleanPath, nativeImage.createFromBitmap(buf, { width: W, height: H }).toPNG());
-    return await ocrFile(cleanPath);
+    // A word is written into each blacked-out icon slot (-Stamp): with only
+    // bare integers and gaps on the line, Windows OCR drops "21" / "18"
+    // entirely on a tight crop; "21 ab 18 ab 13.9 E" reads every time.
+    // Every stamp shares one box (centred on the icon band) so the words sit
+    // on one baseline with the digits. OCR is still touchy about the exact
+    // size, so a few (stamp size, scale) variants are tried in order until
+    // every field has a number, merged per field. Order picked from a matrix
+    // on real 1440p captures (wide, tight, no-event crops): 1.2x/2 read all
+    // three fully, 1.0x/2 the same; the rest cover stragglers.
+    const parseWords = (raw) => raw.split(/\r?\n/).map((ln) => {
+      const p = ln.split('|');
+      return p.length >= 5 ? { x: +p[0], y: +p[1], w: +p[2], h: +p[3], text: p.slice(4).join('|') } : null;
+    }).filter(Boolean);
+    const hasEvent = runs.some((r) => !r.coin);
+    const got = { coins: null, event: null, xp: null };
+    let words = [];
+    const variants = runs.length ? [[1.2, 2], [1.0, 2], [1.2, 3], [0.6, 3]] : [[0, 3]];
+    const bt = runs.length ? Math.min(...runs.map((r) => r.top)) : 0;
+    const bh = runs.length ? Math.max(...runs.map((r) => r.bot)) - bt : 0;
+    for (const [hf, sc] of variants) {
+      const h = Math.round(bh * hf), t = Math.round(bt + (bh - h) / 2);
+      const stamp = runs.map((r) => [r.a, t, r.z - r.a, h].join(',')).join(';');
+      const extra = stamp ? ['-Stamp', stamp, '-Scale', String(sc), '-NoRetry'] : [];
+      const w = parseWords(await ocrFile(cleanPath, ['-Words', ...extra]));
+      if (w.length > words.length) words = w;
+      const r = assignRewardNumbers(w, runs);
+      for (const k of Object.keys(got)) if (got[k] === null) got[k] = r[k];
+      if (got.coins !== null && got.xp !== null && (!hasEvent || got.event !== null)) break;
+    }
+    // Reading order (top to bottom, left to right) for the log + text fallback.
+    const text = words.slice().sort((p, q) => (Math.abs(p.y - q.y) > p.h / 2 ? p.y - q.y : p.x - q.x))
+      .map((w) => w.text).join(' ');
+    return { text, icons: runs.length, hasEvent, ...got };
   } catch (err) {
-    return '';
+    return empty;
   }
 }
 
@@ -718,9 +824,13 @@ function statBlock(rows) {
 
 // The session-report embed, shared by the scheduled report and the Settings
 // "Preview" button so the two can never drift apart. `last`/`session`/`pace`
-// are {rounds, coins, xp}; pace is per hour.
+// are {rounds, coins, xp, event}; pace is per hour. The Event row (event items:
+// candy, gingerbread...) only appears once the session has collected some.
 function buildReportEmbed({ title, map, difficulty, elapsedSec, windowLabel, last, session, pace, mana, restarts, footer }) {
   const stuck = last.rounds === 0;
+  const ev = session.event > 0;
+  const rows = (o, unit = '') => [['Rounds', `${fmtNum(o.rounds)}${unit}`], ['Coins', `${fmtNum(o.coins)}${unit}`],
+    ['XP', `${fmtNum(o.xp)}${unit}`]].concat(ev ? [['Event', `${fmtNum(o.event || 0)}${unit}`]] : []);
   const lines = [`**${map}** · ${difficulty} · running for ${formatDuration(elapsedSec)}`];
   if (stuck) lines.push(`No rounds finished in the ${windowLabel.toLowerCase()}. The macro may be stuck.`);
   else if (last.lost) lines.push(`${plural(last.lost, 'round')} lost in the ${windowLabel.toLowerCase()}.`);
@@ -729,12 +839,9 @@ function buildReportEmbed({ title, map, difficulty, elapsedSec, windowLabel, las
     color: stuck ? 'warn' : 'info',
     description: lines.join('\n'),
     fields: [
-      { name: windowLabel, inline: true, value: statBlock([
-        ['Rounds', fmtNum(last.rounds)], ['Coins', fmtNum(last.coins)], ['XP', fmtNum(last.xp)]]) },
-      { name: 'Session', inline: true, value: statBlock([
-        ['Rounds', fmtNum(session.rounds)], ['Coins', fmtNum(session.coins)], ['XP', fmtNum(session.xp)]]) },
-      { name: 'Pace', inline: true, value: statBlock([
-        ['Rounds', `${fmtNum(pace.rounds)}/hr`], ['Coins', `${fmtNum(pace.coins)}/hr`], ['XP', `${fmtNum(pace.xp)}/hr`]]) },
+      { name: windowLabel, inline: true, value: statBlock(rows(last)) },
+      { name: 'Session', inline: true, value: statBlock(rows(session)) },
+      { name: 'Pace', inline: true, value: statBlock(rows(pace, '/hr')) },
       { name: 'Mana', value: fmtNum(mana), inline: true },
       { name: 'Restarts', value: fmtNum(restarts), inline: true },
     ],
@@ -855,15 +962,21 @@ function postWebhookOnce(url, payload) {
 
 // "Test webhook" button: posts a sample message to the URL currently in the
 // input (not necessarily saved yet) and reports success/failure to the UI.
-ipcMain.handle('test-webhook', (e, url) => {
+// pingId = the user ID currently in the ping field (saved or not); when set,
+// the test message pings it too so the user can check the mention works.
+ipcMain.handle('test-webhook', (e, url, pingId) => {
   const target = (url || '').trim();
   if (!target.startsWith('https://')) {
     return { ok: false, error: 'URL must start with https://' };
   }
+  const id = String(pingId || '').replace(/\D/g, '');
   return postWebhookOnce(target, makeEmbed({
     title: 'Webhook connected',
-    description: 'Velora will post updates here while the macro runs.',
+    description: id
+      ? 'Velora will post updates here while the macro runs. You were pinged above, which is how critical alerts reach you.'
+      : 'Velora will post updates here while the macro runs.',
     color: 'success',
+    ping: id ? `<@${id}>` : '',
   }));
 });
 
@@ -1006,6 +1119,28 @@ ipcMain.on('window-close', (e) => {
   BrowserWindow.fromWebContents(e.sender).close();
 });
 
+// Maps whose heroes go on specific spots, found by the AI placer (ai/).
+// Keep in sync with AI_MAPS in index.html and aiMap in the .ahk.
+const AI_MAPS = ['Metaverse Madness'];
+
+// How to run the placer: the bundled placer.exe (PyInstaller build, shipped
+// in ai/placer/), else in a source checkout the system Python on placer.py.
+// Python's py/python on PATH can be a launcher shim that exits at once, so
+// AHK's RunWait wouldn't wait for it: resolve the real interpreter here.
+function resolvePlacer() {
+  const aiDir = path.join(__dirname, 'ai');
+  const maps = path.join(aiDir, 'maps');
+  const exe = path.join(aiDir, 'placer', 'placer.exe');
+  if (fs.existsSync(exe)) return { exe, script: '', maps };
+  if (app.isPackaged) return null;
+  try {
+    const py = execSync('python -c "import sys;print(sys.executable)"',
+      { encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
+    if (py && fs.existsSync(py)) return { exe: py, script: path.join(aiDir, 'placer.py'), maps };
+  } catch (_) {}
+  return null;
+}
+
 // Run AHK script handler
 ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
   const mainWindow = BrowserWindow.fromWebContents(event.sender);
@@ -1118,6 +1253,21 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
   } catch (err) {
     console.error('Could not copy ocr.ps1 to temp:', err);
   }
+  // AI Placement maps: tell the macro how to run the placer (line 1 exe,
+  // line 2 script or blank, line 3 maps folder). No file = the macro refuses
+  // the map with a "helper wasn't found" message instead of failing mid-game.
+  const placerCmdFile = path.join(tempDir, 'placer-cmd.txt');
+  try { fs.unlinkSync(placerCmdFile); } catch (_) {}
+  if (AI_MAPS.includes(map)) {
+    const placer = resolvePlacer();
+    if (placer) {
+      try {
+        fs.writeFileSync(placerCmdFile, [placer.exe, placer.script, placer.maps].join('\r\n'));
+      } catch (err) {
+        console.error('Could not write placer-cmd.txt:', err);
+      }
+    }
+  }
 
   // Use the real detected resolution (the renderer always sends 2560x1440).
   const resParam = `${display.physW}x${display.physH}`;
@@ -1149,6 +1299,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
   let sessionCoins = 0;
   let sessionLosses = 0;    // rounds that ended on the Game Over dialog
   let sessionXP = 0;
+  let sessionEvent = 0;     // event items (candy, gingerbread...) from round rewards
   let sessionMana = null;   // latest live-mana read (null until first success)
   // Live-mana OCR only makes sense inside a match — the mana counter isn't on
   // screen in the lobby/loading, so reading it there just yields junk. Gate the
@@ -1164,7 +1315,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
   const REPORT_POINT_CAP = 1500;  // ~25h of one-a-minute samples
   const reportPoints = [];        // cumulative {t, coins, xp, rounds} samples
   let reportSeq = 0;
-  let lastReport = { t: 0, rounds: 0, coins: 0, xp: 0, lost: 0 };
+  let lastReport = { t: 0, rounds: 0, coins: 0, xp: 0, event: 0, lost: 0 };
 
   const sampleReportPoint = () => {
     if (!reportMinutes) return;
@@ -1193,6 +1344,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
     const dRounds = statsRounds - lastReport.rounds;
     const dCoins = sessionCoins - lastReport.coins;
     const dXP = Math.round((sessionXP - lastReport.xp) * 10) / 10;
+    const dEvent = sessionEvent - (lastReport.event || 0);
     // Floor the window at a minute so the first report can't divide by ~0 and
     // report an absurd hourly pace.
     const windowSec = Math.max(60, elapsed - lastReport.t);
@@ -1204,18 +1356,18 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
       difficulty,
       elapsedSec: elapsed,
       windowLabel: `Last ${reportMinutes}m`,
-      last: { rounds: dRounds, coins: dCoins, xp: dXP, lost: sessionLosses - lastReport.lost },
-      session: { rounds: statsRounds, coins: sessionCoins, xp: sessionXP, lost: sessionLosses },
-      pace: { rounds: perHour(dRounds), coins: perHour(dCoins), xp: perHour(dXP) },
+      last: { rounds: dRounds, coins: dCoins, xp: dXP, event: dEvent, lost: sessionLosses - lastReport.lost },
+      session: { rounds: statsRounds, coins: sessionCoins, xp: sessionXP, event: sessionEvent, lost: sessionLosses },
+      pace: { rounds: perHour(dRounds), coins: perHour(dCoins), xp: perHour(dXP), event: perHour(dEvent) },
       mana: sessionMana,
       restarts: statsRestarts,
       footer: `Report #${reportSeq}`,
     }), null, buildReportChartData(elapsed));
 
-    lastReport = { t: elapsed, rounds: statsRounds, coins: sessionCoins, xp: sessionXP, lost: sessionLosses };
+    lastReport = { t: elapsed, rounds: statsRounds, coins: sessionCoins, xp: sessionXP, event: sessionEvent, lost: sessionLosses };
   };
 
-  const sendRoundWebhook = (roundCoins, roundXP, outcome) => {
+  const sendRoundWebhook = (roundCoins, roundXP, outcome, roundEvent = null) => {
     const sec = Math.floor((Date.now() - runStartTime) / 1000);
     const lost = outcome === 'lost';
     postDiscordWebhook(makeEmbed({
@@ -1223,7 +1375,18 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
       color: lost ? 'warn' : 'info',
       description: `**${map}** · ${difficulty}`
         + (lost ? '\nThe base fell before the last wave. Rewards were still collected.' : ''),
-      fields: [
+      // Event items only once the session has any (off-season rounds keep the
+      // old 3x2 layout).
+      fields: (sessionEvent > 0 || roundEvent !== null) ? [
+        { name: 'Coins', value: roundCoins === null ? '—' : `+${fmtNum(roundCoins)}`, inline: true },
+        { name: 'XP', value: roundXP === null ? '—' : `+${fmtNum(roundXP)}`, inline: true },
+        { name: 'Event items', value: roundEvent === null ? '—' : `+${fmtNum(roundEvent)}`, inline: true },
+        { name: 'Session coins', value: fmtNum(sessionCoins), inline: true },
+        { name: 'Session XP', value: fmtNum(sessionXP), inline: true },
+        { name: 'Session event items', value: fmtNum(sessionEvent), inline: true },
+        { name: 'Mana', value: fmtNum(sessionMana), inline: true },
+        { name: 'Running for', value: formatDuration(sec), inline: true },
+      ] : [
         { name: 'Coins', value: roundCoins === null ? '—' : `+${fmtNum(roundCoins)}`, inline: true },
         { name: 'XP', value: roundXP === null ? '—' : `+${fmtNum(roundXP)}`, inline: true },
         { name: 'Mana', value: fmtNum(sessionMana), inline: true },
@@ -1246,6 +1409,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
   const RESTART_REASONS = {
     'Play button timeout': 'The Play button never appeared.',
     'Ready button timeout': 'The Ready button never appeared.',
+    'Map load timeout': "Ready was pressed but the map didn't load.",
     'Hero placement failed': "Couldn't place every hero after 10 tries.",
     "Deep link didn't join": 'Roblox opened but never joined the server. Trying the deep link once more.',
     "Deep link didn't join twice": 'The deep link failed twice, so Velora is switching to the browser launch.',
@@ -1296,7 +1460,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
       ocrRegion(R.coins, ocrScale, path.join(capDir, 'coins-last.png')),
       ocrRegion(R.exp, ocrScale, path.join(capDir, 'exp-last.png')),
       // The strip's own OCR text is unused — what matters is the saved PNG,
-      // re-read with the coin icon painted out.
+      // re-read with the reward icons painted out (readRewardStrip).
       ocrRegion(R.rewards, ocrScale, stripPng).then(() => readRewardStrip(stripPng)),
       ocrRegion(R.mana, ocrScale),
       ocrRegion(R.title, ocrScale),
@@ -1306,8 +1470,12 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
   // when it misses one: the coins box (parseOcrCoins trims an icon-merged
   // third digit) and the exp box ONLY when it read a labelled "N EXP" — its
   // bare first number is the event candy count now, not XP.
-  const parseRewards = (coinsText, expText, stripText) => {
-    let { coins, xp } = parseRewardStrip(stripText);
+  // strip = readRewardStrip's positional read. Its text is only parsed when no
+  // icon was found at all: with icons, OCR's word ORDER is unreliable (the
+  // event count can come out first and pass for coins).
+  const parseRewards = (coinsText, expText, strip) => {
+    let { coins, xp, event } = strip;
+    if (!strip.icons) ({ coins, xp } = parseRewardStrip(strip.text));
     if (coins === null) coins = parseOcrCoins(coinsText);
     if (xp === null) {
       const labeled = (expText || '').match(/(\d[\d.,]*)\s*(?:E\s*X\s*P|EXP|XP)/i);
@@ -1316,39 +1484,42 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
         if (Number.isFinite(n)) xp = n;
       }
     }
-    return { coins, xp };
+    return { coins, xp, event: event === undefined ? null : event, hasEvent: !!strip.hasEvent };
   };
   const captureRoundRewards = () => {
-    const finish = (coins, xp, mana, outcome) => {
+    const finish = (coins, xp, mana, outcome, event) => {
       if (coins !== null) sessionCoins += coins;
       if (xp !== null) sessionXP = Math.round((sessionXP + xp) * 10) / 10;
+      if (event !== null) sessionEvent += event;
       if (mana !== null) sessionMana = mana;
       if (outcome === 'lost') sessionLosses += 1;
       // Pin a chart sample to the round itself, so the step up lands on the
       // real completion time rather than the next minute tick.
       sampleReportPoint();
-      sendRoundWebhook(coins, xp, outcome);
+      sendRoundWebhook(coins, xp, outcome, event);
     };
-    captureRewardsOnce().then(([coinsText, expText, stripText, manaText, titleText]) => {
+    const stripLog = (s) => `strip="${s.text}" -> coins=${s.coins} event=${s.event} xp=${s.xp} (${s.icons} icons)`;
+    captureRewardsOnce().then(([coinsText, expText, strip, manaText, titleText]) => {
       const outcome = parseRoundOutcome(titleText);
-      ocrDebugLog(`round try1: title="${titleText}" (${outcome || '?'}) strip="${stripText}" coins="${coinsText}" exp="${expText}" mana="${manaText}"`);
-      const { coins, xp } = parseRewards(coinsText, expText, stripText);
-      if (coins === null || xp === null) {
+      ocrDebugLog(`round try1: title="${titleText}" (${outcome || '?'}) ${stripLog(strip)} coins="${coinsText}" exp="${expText}" mana="${manaText}"`);
+      const { coins, xp, event, hasEvent } = parseRewards(coinsText, expText, strip);
+      if (coins === null || xp === null || (hasEvent && event === null)) {
         // Something's still missing — dialog may still be animating in. One
         // more pass inside the macro's 5s hold, keeping whatever try1 got.
         // Short delay: try1 alone takes ~2-3s (capture + cleaned-strip OCR).
         setTimeout(() => {
           captureRewardsOnce().then(([c2, x2, r2, m2, t2]) => {
-            ocrDebugLog(`round try2: title="${t2}" strip="${r2}" coins="${c2}" exp="${x2}" mana="${m2}"`);
+            ocrDebugLog(`round try2: title="${t2}" ${stripLog(r2)} coins="${c2}" exp="${x2}" mana="${m2}"`);
             const second = parseRewards(c2, x2, r2);
             finish(coins !== null ? coins : second.coins,
                    xp !== null ? xp : second.xp,
                    parseOcrNumber(m2),
-                   outcome || parseRoundOutcome(t2));
+                   outcome || parseRoundOutcome(t2),
+                   event !== null ? event : second.event);
           });
         }, 300);
       } else {
-        finish(coins, xp, parseOcrNumber(manaText), outcome);
+        finish(coins, xp, parseOcrNumber(manaText), outcome, event);
       }
     });
   };
@@ -1447,6 +1618,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
       elapsedSec: Math.floor((Date.now() - runStartTime) / 1000),
       coins: sessionCoins,
       xp: sessionXP,
+      event: sessionEvent,
       mana: sessionMana,
     };
     if (statusWindow && !statusWindow.isDestroyed()) {
@@ -1548,7 +1720,7 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
     clearInterval(reportTimer);
     const stopSec = Math.floor((Date.now() - runStartTime) / 1000);
     const lifetime = addLifetimeStats({
-      rounds: statsRounds, coins: sessionCoins, xp: sessionXP, timeSec: stopSec,
+      rounds: statsRounds, coins: sessionCoins, xp: sessionXP, eventItems: sessionEvent, timeSec: stopSec,
     });
     const stoppedEmbed = makeEmbed({
       title: 'Macro stopped',
@@ -1558,8 +1730,11 @@ ipcMain.on('run-script', (event, action, map, difficulty, resolution) => {
         { name: 'Rounds', value: fmtNum(statsRounds) + (sessionLosses ? ` (${fmtNum(sessionLosses)} lost)` : ''), inline: true },
         { name: 'Coins', value: fmtNum(sessionCoins), inline: true },
         { name: 'XP', value: fmtNum(sessionXP), inline: true },
+        ...(sessionEvent > 0 ? [{ name: 'Event items', value: fmtNum(sessionEvent), inline: true }] : []),
         { name: 'All time', value: `${plural(lifetime.rounds, 'round')} · ${fmtNum(lifetime.coins)} coins`
-          + ` · ${fmtNum(lifetime.xp)} XP · ${plural(lifetime.sessions, 'session')}` },
+          + ` · ${fmtNum(lifetime.xp)} XP`
+          + (lifetime.eventItems ? ` · ${fmtNum(lifetime.eventItems)} event items` : '')
+          + ` · ${plural(lifetime.sessions, 'session')}` },
       ],
       footer: statsRestarts ? `${plural(statsRestarts, 'restart')} this session` : null,
     });
@@ -1724,6 +1899,7 @@ ipcMain.handle('get-whats-new', () => {
 const EXTERNAL_LINKS = {
   website: 'https://towerheroesmacro.site',
   github: 'https://github.com/Xan3vo/Velora-Tower-Heroes-Macro',
+  discord: 'https://discord.com/invite/VN3FNPXqea',
 };
 ipcMain.on('open-link', (event, key) => {
   const url = EXTERNAL_LINKS[key];
